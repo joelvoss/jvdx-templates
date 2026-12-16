@@ -16,9 +16,22 @@ vi.mock("@tanstack/react-start/server", () => {
 	};
 });
 
+/**
+ * Reloads `~/lib/auth` with a fresh module instance after env changes.
+ */
 async function importAuth() {
 	vi.resetModules();
 	return await import("~/lib/auth");
+}
+
+/**
+ * Builds a POST server-function request with the supplied headers.
+ */
+function mutationRequest(headers: Record<string, string>) {
+	return new Request("https://example.com/_serverFn", {
+		method: "POST",
+		headers,
+	});
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -72,7 +85,7 @@ describe("lib/auth", () => {
 		);
 	});
 
-	it.each(["", "too-short"])(
+	it.each(["", "too-short", "dev-only-session-secret-change-me-1234567890"])(
 		"requires a strong production secret (%s)",
 		async (secret) => {
 			vi.stubEnv("NODE_ENV", "production");
@@ -80,11 +93,31 @@ describe("lib/auth", () => {
 			mocks.getCookie.mockReturnValue(undefined);
 			const auth = await importAuth();
 
+			expect(() => auth.assertSessionSecretConfigured()).toThrow(
+				"SESSION_SECRET must be set",
+			);
 			expect(() => auth.ensureAnonymousSession()).toThrow(
 				"SESSION_SECRET must be set",
 			);
 		},
 	);
+
+	it("allows production secret check outside production or with explicit opt-out", async () => {
+		vi.stubEnv("NODE_ENV", "development");
+		vi.stubEnv("SESSION_SECRET", "");
+		const devAuth = await importAuth();
+		expect(() => devAuth.assertSessionSecretConfigured()).not.toThrow();
+
+		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("ALLOW_DEFAULT_SESSION_SECRET", "true");
+		const optOutAuth = await importAuth();
+		expect(() => optOutAuth.assertSessionSecretConfigured()).not.toThrow();
+
+		vi.stubEnv("ALLOW_DEFAULT_SESSION_SECRET", "");
+		vi.stubEnv("SESSION_SECRET", SESSION_SECRET);
+		const prodAuth = await importAuth();
+		expect(() => prodAuth.assertSessionSecretConfigured()).not.toThrow();
+	});
 
 	it("reuses the csrf token already stored in the signed session", async () => {
 		const csrfToken = await setUpSignedSession();
@@ -116,14 +149,11 @@ describe("lib/auth", () => {
 			const csrfToken = await setUpSignedSession();
 			const auth = await importAuth();
 
-			const result = await auth.validateMutationRequest(
-				new Request("https://example.com/_serverFn", {
-					method: "POST",
-					headers: {
-						...(origin ? { origin } : {}),
-						"sec-fetch-site": fetchSite!,
-						"x-app-csrf": csrfToken,
-					},
+			const result = auth.validateMutationRequest(
+				mutationRequest({
+					...(origin ? { origin } : {}),
+					"sec-fetch-site": fetchSite!,
+					"x-app-csrf": csrfToken,
 				}),
 				csrfToken,
 			);
@@ -138,14 +168,11 @@ describe("lib/auth", () => {
 			const csrfToken = await setUpSignedSession();
 			const auth = await importAuth();
 
-			const result = await auth.validateMutationRequest(
-				new Request("https://example.com/_serverFn", {
-					method: "POST",
-					headers: {
-						origin: "https://example.com",
-						...(fetchSite ? { "sec-fetch-site": fetchSite } : {}),
-						"x-app-csrf": csrfToken,
-					},
+			const result = auth.validateMutationRequest(
+				mutationRequest({
+					origin: "https://example.com",
+					...(fetchSite ? { "sec-fetch-site": fetchSite } : {}),
+					"x-app-csrf": csrfToken,
 				}),
 				csrfToken,
 			);
@@ -165,12 +192,9 @@ describe("lib/auth", () => {
 		async (header, violation) => {
 			const csrfToken = await setUpSignedSession();
 			const auth = await importAuth();
-			const request = new Request("https://example.com/_serverFn", {
-				method: "POST",
-				headers: {
-					origin: "https://example.com",
-					...(header ? { "x-app-csrf": header } : {}),
-				},
+			const request = mutationRequest({
+				origin: "https://example.com",
+				...(header ? { "x-app-csrf": header } : {}),
 			});
 			expect(auth.validateMutationRequest(request, csrfToken)).toBe(violation);
 		},
@@ -180,12 +204,9 @@ describe("lib/auth", () => {
 		const auth = await importAuth();
 		expect(
 			auth.validateMutationRequest(
-				new Request("https://example.com/_serverFn", {
-					method: "POST",
-					headers: {
-						origin: "https://example.com",
-						"x-app-csrf": "forged-token",
-					},
+				mutationRequest({
+					origin: "https://example.com",
+					"x-app-csrf": "forged-token",
 				}),
 			),
 		).toBe("Missing session");
@@ -220,12 +241,9 @@ describe("lib/auth", () => {
 			expect(mocks.setCookie).toHaveBeenCalledTimes(2);
 			expect(
 				auth.validateMutationRequest(
-					new Request("https://example.com/_serverFn", {
-						method: "POST",
-						headers: {
-							origin: "https://example.com",
-							"x-app-csrf": csrfToken,
-						},
+					mutationRequest({
+						origin: "https://example.com",
+						"x-app-csrf": csrfToken,
 					}),
 					result.csrfToken,
 				),
@@ -311,10 +329,13 @@ describe("lib/auth", () => {
 	});
 });
 
+/**
+ * Seeds a valid signed session cookie and stubs `getCookie` to return it.
+ */
 async function setUpSignedSession() {
 	mocks.getCookie.mockReturnValue(undefined);
 	const auth = await importAuth();
-	const result = await auth.ensureAnonymousSession();
+	const result = auth.ensureAnonymousSession();
 	const cookie = sessionCookie();
 	mocks.setCookie.mockClear();
 	mocks.getCookie.mockReset();
@@ -322,6 +343,9 @@ async function setUpSignedSession() {
 	return result.csrfToken;
 }
 
+/**
+ * Extracts the `__app_session` cookie value from mocked `setCookie` calls.
+ */
 function sessionCookie(): string {
 	const cookie = mocks.setCookie.mock.calls.find(
 		([name]) => name === "__app_session",

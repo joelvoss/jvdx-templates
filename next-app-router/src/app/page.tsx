@@ -23,7 +23,7 @@ export default async function HomePage() {
  * CodeBlock fetches and displays repository data as formatted JSON.
  */
 async function CodeBlock() {
-	const data = await Github.getRepo('joelvoss/jvdx-core');
+	const data = await Github.getRepo('joelvoss/jvdx-templates');
 
 	return (
 		<code className='text-normal-700 mt-4 block rounded-md bg-gray-100 p-4 text-sm md:text-base'>

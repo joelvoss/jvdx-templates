@@ -16,13 +16,14 @@ export const Route = createFileRoute("/{-$locale}")({
 	component: RouteComponent,
 });
 
+////////////////////////////////////////////////////////////////////////////////
+
 /**
- * Layout Component.
- * This component wraps all pages and includes the navigation and footer.
+ * Renders the shared page shell with top navigation and footer.
  */
 function RouteComponent() {
 	return (
-		<div className="flex min-h-screen flex-col bg-gray-50">
+		<div className="flex min-h-screen flex-col bg-surface-dim text-on-surface">
 			<Navigation />
 
 			<main className="grow">

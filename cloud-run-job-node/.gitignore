@@ -13,6 +13,16 @@ dist
 types
 *.local
 
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
+
+# GCP credentials
+*-sa.json
+gha-creds-*.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

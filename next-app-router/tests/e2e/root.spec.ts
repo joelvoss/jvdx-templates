@@ -1,6 +1,8 @@
 // Playwright end-to-end tests for the main pages of the Next.js App Router application.
 // This file tests the root (home) page, not-found, and global error handling.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 
 // Test the home page
@@ -52,8 +54,11 @@ test.describe('Home Page', () => {
 });
 
 test.describe('Not Found Page', () => {
-	test('should show not found for unknown route', async ({ page }) => {
-		await page.goto('http://localhost:3000/unknown-route');
+	test('should show not found with HTTP 404 for unknown route', async ({
+		page,
+	}) => {
+		const response = await page.goto('http://localhost:3000/unknown-route');
+		expect(response?.status()).toBe(404);
 		// Accept both English and German headings
 		const headingEn = 'Sorry, the page you are looking for was not found';
 		const headingDe =
@@ -64,4 +69,42 @@ test.describe('Not Found Page', () => {
 	});
 });
 
-// Add more tests for global error if a route is available to trigger it
+test.describe('Error Boundary', () => {
+	test('should render global-error with HTTP 500 when a page throws', async ({
+		page,
+	}) => {
+		const standaloneDir = path.resolve(process.cwd(), 'standalone');
+		const baseDir = fs.existsSync(standaloneDir)
+			? standaloneDir
+			: process.cwd();
+		const dbDir = path.resolve(baseDir, 'tmp');
+		const dbFile = path.resolve(dbDir, 'file-system-db.json');
+		const hadDbDir = fs.existsSync(dbDir);
+		const hadExisting = fs.existsSync(dbFile);
+		const previousContent = hadExisting
+			? fs.readFileSync(dbFile, 'utf-8')
+			: undefined;
+
+		fs.mkdirSync(dbDir, { recursive: true });
+		fs.writeFileSync(dbFile, '{invalid-json', 'utf-8');
+
+		try {
+			const response = await page.goto('http://localhost:3000/books');
+			expect(response?.status()).toBe(500);
+			const headingEn = 'Unknown server error';
+			const headingDe = 'Unbekannter Serverfehler';
+			await expect(page.locator('body')).toContainText(
+				new RegExp(`${headingEn}|${headingDe}`),
+			);
+		} finally {
+			if (hadExisting && previousContent !== undefined) {
+				fs.writeFileSync(dbFile, previousContent, 'utf-8');
+			} else if (fs.existsSync(dbFile)) {
+				fs.unlinkSync(dbFile);
+			}
+			if (!hadDbDir && fs.existsSync(dbDir)) {
+				fs.rmSync(dbDir, { recursive: true, force: true });
+			}
+		}
+	});
+});

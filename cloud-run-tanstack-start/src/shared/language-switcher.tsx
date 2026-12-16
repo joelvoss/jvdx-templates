@@ -7,52 +7,46 @@ import { defaultLocale, supportedLocales } from "~/translations";
 
 ////////////////////////////////////////////////////////////////////////////////
 
+const LOCALE_PREFIX_RE = new RegExp(
+	`^/(?:${supportedLocales.join("|")})(?=/|$)`,
+);
+
 /**
- * A language switcher component that allows users to switch between available
- * locales. It generates localized URLs based on the current path and locale.
- * Languages changes trigger a full page reload to ensure proper localization.
+ * Renders locale switch links for the current URL, triggering a full page
+ * load so server middleware updates the locale cookie and document language.
  */
 export function LanguageSwitcher() {
 	const t = useTranslations("shared.navigation");
 	const { locale } = getCurrentLocale();
 	const location = useRouterState({ select: (s) => s.location });
 
-	// NOTE(joel): Use a fixed base because only pathname, search, and hash are
-	// returned to the anchor. This keeps URL construction safe during server
-	// rendering.
+	// Use a fixed origin so URL parsing works identically during SSR.
 	const currentUrl = new URL(location.publicHref || "/", "http://localhost");
 	const basePathname = stripAnyLocalePrefix(currentUrl.pathname);
 
-	// NOTE(joel): If we are on an ignored path (e.g. /api), don't try to
-	// localize it. This component normally won't render there, but keep it safe.
 	if (shouldIgnorePath(basePathname)) {
 		return null;
 	}
 
-	const hrefs = supportedLocales.map((targetLocale) => ({
-		locale: targetLocale,
-		href: addLocalePrefix(basePathname, targetLocale, currentUrl),
-	}));
-
 	return (
 		<div
-			className="inline-flex rounded-md border border-gray-200 bg-white p-0.5"
+			className="inline-flex items-center rounded-full border border-outline-variant bg-surface-container p-0.5"
 			role="group"
 			aria-label={t("language.label")}
 		>
-			{hrefs.map((href) => (
+			{supportedLocales.map((targetLocale) => (
 				<a
-					key={href.locale}
-					href={href.href}
-					aria-current={href.locale === locale ? "page" : undefined}
+					key={targetLocale}
+					href={addLocalePrefix(basePathname, targetLocale, currentUrl)}
+					aria-current={targetLocale === locale ? "page" : undefined}
 					className={clsx(
-						"rounded-sm px-2 py-1 text-xs font-medium transition-colors",
-						href.locale === locale
-							? "bg-sky-600 text-white"
-							: "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+						"rounded-full px-2.5 py-1 text-xs font-medium tracking-wide transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+						targetLocale === locale
+							? "bg-primary text-on-primary shadow-xs"
+							: "text-on-surface-variant hover:bg-surface-high hover:text-on-surface",
 					)}
 				>
-					{t(`language.${href.locale}`)}
+					{t(`language.${targetLocale}`)}
 				</a>
 			))}
 		</div>
@@ -62,31 +56,17 @@ export function LanguageSwitcher() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Checks if the given pathname has the specified locale prefix.
- */
-function hasLocalePrefix(pathname: string, locale: string) {
-	return pathname === `/${locale}` || pathname.startsWith(`/${locale}/`);
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-/**
- * Removes any locale prefix from the pathname.
+ * Removes any leading supported locale prefix from a pathname.
  */
 function stripAnyLocalePrefix(pathname: string) {
-	for (const locale of supportedLocales) {
-		if (!hasLocalePrefix(pathname, locale)) continue;
-		let stripped = pathname.replace(new RegExp(`^/${locale}`), "");
-		if (!stripped.startsWith("/")) stripped = "/" + stripped;
-		return stripped;
-	}
-	return pathname;
+	return pathname.replace(LOCALE_PREFIX_RE, "") || "/";
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Adds locale prefix to the pathname if not already present.
+ * Builds the relative href for switching to `locale` while preserving the
+ * current query string and hash fragment.
  */
 function addLocalePrefix(pathname: string, locale: Locale, currentUrl: URL) {
 	const localizedPath =
@@ -95,7 +75,5 @@ function addLocalePrefix(pathname: string, locale: Locale, currentUrl: URL) {
 			: pathname === "/"
 				? `/${locale}`
 				: `/${locale}${pathname}`;
-	const url = new URL(currentUrl);
-	url.pathname = localizedPath;
-	return url.pathname + url.search + url.hash;
+	return `${localizedPath}${currentUrl.search}${currentUrl.hash}`;
 }

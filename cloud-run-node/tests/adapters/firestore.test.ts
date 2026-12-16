@@ -12,44 +12,38 @@ let mockAddContext = vi.fn();
 let mockInfo = vi.fn();
 let mockWarn = vi.fn();
 
-let mockDoc = vi.fn(() => {
-	return {
-		get: mockGet,
-		set: mockSet,
-		update: mockUpdate,
-		delete: mockDelete,
-	};
-});
+let mockDoc = vi.fn(() => ({
+	get: mockGet,
+	set: mockSet,
+	update: mockUpdate,
+	delete: mockDelete,
+}));
 
-let mockCollection = vi.fn(() => {
-	return {
-		get: mockGet,
-		doc: mockDoc,
-	};
-});
+let mockCollection = vi.fn(() => ({
+	get: mockGet,
+	doc: mockDoc,
+}));
 
 let mockFirestoreConstructor = vi.fn(function () {
-	return {
-		collection: mockCollection,
-		doc: mockDoc,
-	};
+	return { collection: mockCollection, doc: mockDoc };
 });
 
-vi.mock('@google-cloud/firestore', function () {
-	return {
-		Firestore: mockFirestoreConstructor,
-	};
-});
+vi.mock('@google-cloud/firestore', () => ({
+	Firestore: mockFirestoreConstructor,
+}));
 
-vi.mock('~/lib/logger', () => {
+vi.mock('~/lib/logger', () => ({
+	logger: { addContext: mockAddContext, info: mockInfo, warn: mockWarn },
+}));
+
+/**
+ * Wraps plain book objects into Firestore-like query snapshot docs.
+ */
+function bookSnapshot(books: { id: string; title: string; author: string }[]) {
 	return {
-		logger: {
-			addContext: mockAddContext,
-			info: mockInfo,
-			warn: mockWarn,
-		},
+		docs: books.map(({ id, ...data }) => ({ id, data: () => data })),
 	};
-});
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Tests
@@ -64,7 +58,7 @@ describe('Firestore adapter', () => {
 		Firestore = (await import('~/adapters/firestore')).Firestore;
 	});
 
-	test('disables the Firestore SDK built-in OpenTelemetry auto-tracing', async () => {
+	test('disables the Firestore SDK built-in OpenTelemetry auto-tracing', () => {
 		expect(process.env.FIRESTORE_ENABLE_TRACING).toBe('OFF');
 	});
 
@@ -78,18 +72,13 @@ describe('Firestore adapter', () => {
 	});
 
 	describe('getBooks', () => {
-		test('returns all books from the collection', async () => {
-			let mockBooks = [
-				{ id: '1', title: 'Book One', author: 'Author One' },
-				{ id: '2', title: 'Book Two', author: 'Author Two' },
-			];
+		let sampleBooks = [
+			{ id: '1', title: 'Book One', author: 'Author One' },
+			{ id: '2', title: 'Book Two', author: 'Author Two' },
+		];
 
-			mockGet.mockResolvedValue({
-				docs: mockBooks.map((book) => ({
-					id: book.id,
-					data: () => ({ title: book.title, author: book.author }),
-				})),
-			});
+		test('returns all books from the collection', async () => {
+			mockGet.mockResolvedValue(bookSnapshot(sampleBooks));
 
 			let result = await Firestore.getBooks();
 
@@ -97,39 +86,28 @@ describe('Firestore adapter', () => {
 			expect(mockGet).toHaveBeenCalled();
 			expect(mockInfo).toHaveBeenCalledWith('Reading books from Firestore');
 			expect(mockInfo).toHaveBeenCalledWith('Read books from Firestore', {
-				total: mockBooks.length,
+				total: sampleBooks.length,
 			});
-			expect(result).toEqual(mockBooks);
+			expect(result).toEqual(sampleBooks);
 		});
 
 		test('returns empty array when no books exist', async () => {
 			mockGet.mockResolvedValueOnce({ docs: [] });
 
-			let result = await Firestore.getBooks();
-
-			expect(result).toEqual([]);
+			expect(await Firestore.getBooks()).toEqual([]);
 		});
 
 		test('creates a child span when called inside a traced request', async () => {
 			let { traceMiddleware, tracer } = await import('~/lib/trace');
 			let app = new Hono();
-			let mockBooks = [
-				{ id: '1', title: 'Book One', author: 'Author One' },
-				{ id: '2', title: 'Book Two', author: 'Author Two' },
-			];
 			let startActiveSpan = vi.spyOn(tracer, 'startActiveSpan');
 
-			mockGet.mockResolvedValueOnce({
-				docs: mockBooks.map((book) => ({
-					id: book.id,
-					data: () => ({ title: book.title, author: book.author }),
-				})),
-			});
+			mockGet.mockResolvedValueOnce(bookSnapshot(sampleBooks));
 
 			app.use(traceMiddleware({ projectId: 'test-project-id' }));
-			app.get('/', async () => {
-				return Response.json({ books: await Firestore.getBooks() });
-			});
+			app.get('/', async () =>
+				Response.json({ books: await Firestore.getBooks() }),
+			);
 
 			let response = await app.request('/');
 
@@ -175,9 +153,7 @@ describe('Firestore adapter', () => {
 		});
 
 		test('returns null when book does not exist', async () => {
-			mockGet.mockResolvedValueOnce({
-				exists: false,
-			});
+			mockGet.mockResolvedValueOnce({ exists: false });
 
 			let result = await Firestore.getBook({ id: 'non-existent-id' });
 

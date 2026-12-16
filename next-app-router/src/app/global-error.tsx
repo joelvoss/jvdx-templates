@@ -33,7 +33,10 @@ export default function GlobalError(props: GlobalErrorProps) {
 
 	// NOTE(joel): Log the error to an error reporting service
 	useEffect(() => {
-		log.error(error.message);
+		log.error(
+			error.message,
+			error.digest ? { digest: error.digest } : undefined,
+		);
 	}, [error]);
 
 	return (

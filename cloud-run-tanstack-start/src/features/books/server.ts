@@ -17,11 +17,16 @@ import { firestore } from "~/lib/firestore";
 
 const BOOKS_COLLECTION = "books";
 const BOOK_ISBN_INDEX_COLLECTION = "book_isbns";
+const SORT_ORDER = {
+	title: ["title", "asc"],
+	author: ["author", "asc"],
+	year: ["publishedYear", "desc"],
+} as const;
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Gets a list of books, optionally sorted by title, author, or published year.
+ * Lists books from Firestore with optional sorting and an upper limit.
  */
 export const getBooks = createServerFn({ method: "GET" })
 	.validator(GetBooksSchema)
@@ -29,17 +34,8 @@ export const getBooks = createServerFn({ method: "GET" })
 		let colRef: FirebaseFirestore.Query =
 			firestore.collection(BOOKS_COLLECTION);
 		if (data?.sort) {
-			switch (data.sort) {
-				case "title":
-					colRef = colRef.orderBy("title");
-					break;
-				case "author":
-					colRef = colRef.orderBy("author");
-					break;
-				case "year":
-					colRef = colRef.orderBy("publishedYear", "desc");
-					break;
-			}
+			const [field, direction] = SORT_ORDER[data.sort];
+			colRef = colRef.orderBy(field, direction);
 		}
 		colRef = colRef.limit(data?.limit ?? 50);
 
@@ -52,13 +48,15 @@ export const getBooks = createServerFn({ method: "GET" })
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Gets a single book by ID. If the book does not exist, this function returns
- * null.
+ * Loads a single book document by ID, returning null if it does not exist.
  */
 export const getBook = createServerFn({ method: "GET" })
 	.validator(GetBookSchema)
 	.handler(async ({ data }) => {
-		const snap = await firestore.doc(`${BOOKS_COLLECTION}/${data.id}`).get();
+		const snap = await firestore
+			.collection(BOOKS_COLLECTION)
+			.doc(data.id)
+			.get();
 		if (!snap.exists) return null;
 		return v.parse(BookSchema, { id: snap.id, ...snap.data() });
 	});
@@ -66,12 +64,8 @@ export const getBook = createServerFn({ method: "GET" })
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Creates a new book. This function first checks if a book with the same ISBN
- * already exists by looking up the ISBN index. If it does, it throws an error.
- * If not, it creates a new book document and an ISBN index document in a
- * transaction to ensure atomicity. The ISBN index document allows us to enforce
- * uniqueness of ISBNs across books without needing to perform a collection
- * scan.
+ * Creates a book and reserves its normalized ISBN in a Firestore transaction
+ * so ISBN uniqueness is enforced without scanning the collection.
  */
 export const createBook = createServerFn({ method: "POST" })
 	.validator(CreateBookSchema)
@@ -88,7 +82,9 @@ export const createBook = createServerFn({ method: "POST" })
 		};
 
 		await firestore.runTransaction(async (transaction) => {
-			const isbnRef = getBookIsbnRef(book.isbn);
+			const isbnRef = firestore
+				.collection(BOOK_ISBN_INDEX_COLLECTION)
+				.doc(normalizeISBN(book.isbn));
 			const existingIsbn = await transaction.get(isbnRef);
 
 			if (existingIsbn.exists) {
@@ -105,9 +101,8 @@ export const createBook = createServerFn({ method: "POST" })
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Updates a book by ID. If the ISBN is being updated, this function also checks
- * for uniqueness of the new ISBN and updates the ISBN index accordingly. If
- * the book does not exist, this function throws an error.
+ * Updates an existing book in a transaction, atomically swapping its ISBN
+ * index entry when the ISBN changes and rejecting collisions.
  */
 export const updateBook = createServerFn({ method: "POST" })
 	.validator(UpdateBookSchema)
@@ -130,11 +125,14 @@ export const updateBook = createServerFn({ method: "POST" })
 
 			const currentIsbnKey = normalizeISBN(currentBook.isbn);
 			const nextIsbnKey = normalizeISBN(book.isbn);
-
 			if (currentIsbnKey !== nextIsbnKey) {
-				const currentIsbnRef = getBookIsbnRef(currentBook.isbn);
+				const currentIsbnRef = firestore
+					.collection(BOOK_ISBN_INDEX_COLLECTION)
+					.doc(currentIsbnKey);
 				const currentIsbn = await transaction.get(currentIsbnRef);
-				const nextIsbnRef = getBookIsbnRef(book.isbn);
+				const nextIsbnRef = firestore
+					.collection(BOOK_ISBN_INDEX_COLLECTION)
+					.doc(nextIsbnKey);
 				const nextIsbn = await transaction.get(nextIsbnRef);
 				if (nextIsbn.exists) {
 					throw new Error("A book with this ISBN already exists.");
@@ -154,14 +152,13 @@ export const updateBook = createServerFn({ method: "POST" })
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Deletes a book by ID. Also deletes the corresponding ISBN index document to
- * maintain data integrity. If the book does not exist, this function does
- * nothing.
+ * Deletes a book and its ISBN index entry in a transaction, ignoring missing
+ * records so repeated deletes stay idempotent.
  */
 export const deleteBook = createServerFn({ method: "POST" })
 	.validator(DeleteBookSchema)
 	.handler(async ({ data }) => {
-		const docRef = firestore.doc(`${BOOKS_COLLECTION}/${data.id}`);
+		const docRef = firestore.collection(BOOKS_COLLECTION).doc(data.id);
 
 		await firestore.runTransaction(async (transaction) => {
 			const doc = await transaction.get(docRef);
@@ -169,19 +166,10 @@ export const deleteBook = createServerFn({ method: "POST" })
 
 			const book = v.parse(BookSchema, doc.data());
 			transaction.delete(docRef);
-			transaction.delete(getBookIsbnRef(book.isbn));
+			transaction.delete(
+				firestore
+					.collection(BOOK_ISBN_INDEX_COLLECTION)
+					.doc(normalizeISBN(book.isbn)),
+			);
 		});
 	});
-
-////////////////////////////////////////////////////////////////////////////////
-
-/**
- * Gets a reference to the ISBN index document for a given ISBN. This is used
- * to enforce uniqueness of ISBNs across books. The document will contain a
- * reference to the book that has that ISBN.
- */
-function getBookIsbnRef(isbn: string) {
-	return firestore
-		.collection(BOOK_ISBN_INDEX_COLLECTION)
-		.doc(normalizeISBN(isbn));
-}

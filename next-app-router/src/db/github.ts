@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { cache } from 'react';
+import { log } from '@/lib/logger';
 
 /**
  * Fetches repository data from the Github API.
@@ -25,7 +26,7 @@ export async function getRepo(repo: string) {
 			watchers_count: json.watchers_count,
 		};
 	} catch (err: any) {
-		console.error(err.message);
+		log.error(err.message, { repo });
 		throw new Error(`Failed to fetch page data. Reason: '${err.message}'`);
 	}
 }

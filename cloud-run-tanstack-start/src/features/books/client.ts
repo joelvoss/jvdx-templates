@@ -16,15 +16,13 @@ import {
 	getBooks,
 	updateBook,
 } from "~/features/books/server";
-import { csrfCookieName, csrfHeaderName, readCookie } from "~/lib/cookies";
 import { toMutationError, validateFormData } from "~/lib/valibot";
 
 ////////////////////////////////////////////////////////////////////////////////
 // Query Options
 
 /**
- * Query options for fetching the list of books, optionally sorted by title,
- * author, or published year.
+ * Builds React Query options for listing books by sort order and page limit.
  */
 export const booksQueryOptions = (data: v.InferInput<typeof GetBooksSchema>) =>
 	queryOptions({
@@ -33,8 +31,8 @@ export const booksQueryOptions = (data: v.InferInput<typeof GetBooksSchema>) =>
 	});
 
 /**
- * Query options for fetching a single book by ID. If the book does not exist,
- * this will throw a 404 error which can be handled by the caller.
+ * Builds React Query options for fetching one book, throwing a root 404 when
+ * missing and disabling retries on the server or for 404 responses.
  */
 export const bookQueryOptions = (data: v.InferInput<typeof GetBookSchema>) =>
 	queryOptions({
@@ -52,7 +50,7 @@ export const bookQueryOptions = (data: v.InferInput<typeof GetBookSchema>) =>
 // Mutation Options
 
 /**
- * Mutation options for creating a new book.
+ * Builds React Query mutation options for creating a book from form data.
  */
 export const createBookMutationOpts = () =>
 	mutationOptions<
@@ -61,13 +59,11 @@ export const createBookMutationOpts = () =>
 		FormData
 	>({
 		mutationFn: async (payload) => {
-			const headers = getMutationHeaders();
 			const data = validateFormData(CreateBookSchema, payload, {
 				keepEmpty: false,
 			});
-
 			try {
-				return await createBook({ data, headers });
+				return await createBook({ data });
 			} catch (error: unknown) {
 				throw toMutationError(CreateBookSchema, error);
 			}
@@ -80,7 +76,7 @@ export const createBookMutationOpts = () =>
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Mutation options for updating a book.
+ * Builds React Query mutation options for updating a book from form data.
  */
 export const updateBookMutationOpts = (
 	data: v.InferInput<typeof UpdateBookSchema>,
@@ -91,13 +87,11 @@ export const updateBookMutationOpts = (
 		FormData
 	>({
 		mutationFn: async (payload) => {
-			const headers = getMutationHeaders();
-			const data = validateFormData(UpdateBookSchema, payload, {
+			const parsed = validateFormData(UpdateBookSchema, payload, {
 				keepEmpty: true,
 			});
-
 			try {
-				return await updateBook({ data, headers });
+				return await updateBook({ data: parsed });
 			} catch (error: unknown) {
 				throw toMutationError(UpdateBookSchema, error);
 			}
@@ -110,7 +104,7 @@ export const updateBookMutationOpts = (
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Mutation options for deleting a book.
+ * Builds React Query mutation options for deleting a book by ID.
  */
 export const deleteBookMutationOpts = (
 	data: v.InferInput<typeof DeleteBookSchema>,
@@ -121,7 +115,7 @@ export const deleteBookMutationOpts = (
 	>({
 		mutationFn: async () => {
 			try {
-				return await deleteBook({ data, headers: getMutationHeaders() });
+				return await deleteBook({ data });
 			} catch (error: unknown) {
 				throw toMutationError(DeleteBookSchema, error);
 			}
@@ -130,15 +124,3 @@ export const deleteBookMutationOpts = (
 			invalidates: [["books"], ["book", data.id]],
 		},
 	});
-
-////////////////////////////////////////////////////////////////////////////////
-
-/**
- * Helper function to get mutation headers, including CSRF token if available.
- */
-function getMutationHeaders() {
-	if (typeof document === "undefined") return undefined;
-
-	const csrfToken = readCookie(document.cookie, csrfCookieName);
-	return csrfToken ? { [csrfHeaderName]: csrfToken } : undefined;
-}

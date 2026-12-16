@@ -4,6 +4,9 @@
   "version": "0.0.1",
   "author": "Joel Voss <mail@joelvoss.com>",
   "private": true,
+  "engines": {
+    "node": ">=26"
+  },
   "type": "module",
   "source": "./src/index.ts",
   "module": "./dist/index.js",

@@ -2,6 +2,7 @@
 	"name": "cloud-run-tanstack-start",
 	"version": "0.0.1",
 	"author": "Joel Voß <mail@joelvoss.de>",
+	"private": true,
 	"type": "module",
 	"engines": {
 		"node": ">=26"

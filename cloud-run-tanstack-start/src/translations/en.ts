@@ -2,6 +2,7 @@
 // Each namespace corresponds to a section of the application.
 
 const head = {
+	description: "A simple and elegant way to manage your book collection.",
 	title: {
 		root: "Home | Book Manager",
 		books: "Books | Book Manager",
@@ -18,6 +19,10 @@ const shared = {
 			label: "Language",
 			en: "EN",
 			de: "DE",
+		},
+		theme: {
+			switchToLight: "Switch to light mode",
+			switchToDark: "Switch to dark mode",
 		},
 		nav: {
 			books: "Books",

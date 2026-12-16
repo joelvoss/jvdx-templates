@@ -2,10 +2,110 @@
 @plugin "tailwindcss-animate";
 @plugin "tailwindcss-react-aria-components";
 
+/*
+ * `light-dark()` paired with `color-scheme: light dark` follows the OS
+ * preference by default while letting `[data-theme]` force light or dark
+ * without duplicating token blocks.
+ */
+:root {
+	color-scheme: light dark;
+
+	--surface-dim: light-dark(oklch(0.974 0.006 250), oklch(0.15 0.012 255));
+	--surface: light-dark(oklch(0.997 0.002 250), oklch(0.192 0.014 255));
+	--surface-container: light-dark(
+		oklch(0.955 0.009 250),
+		oklch(0.228 0.015 255)
+	);
+	--surface-high: light-dark(oklch(0.935 0.012 250), oklch(0.265 0.017 255));
+	--surface-translucent: light-dark(
+		oklch(0.997 0.002 250 / 0.88),
+		oklch(0.192 0.014 255 / 0.88)
+	);
+
+	--on-surface: light-dark(oklch(0.195 0.018 255), oklch(0.945 0.008 250));
+	--on-surface-variant: light-dark(
+		oklch(0.45 0.018 252),
+		oklch(0.71 0.014 252)
+	);
+	--outline: light-dark(oklch(0.74 0.014 250), oklch(0.45 0.016 252));
+	--outline-variant: light-dark(oklch(0.895 0.01 250), oklch(0.295 0.016 255));
+
+	--primary: light-dark(oklch(0.555 0.205 258), oklch(0.75 0.135 255));
+	--primary-hover: light-dark(oklch(0.495 0.205 258), oklch(0.8 0.12 255));
+	--on-primary: light-dark(oklch(0.99 0 0), oklch(0.17 0.03 255));
+	--primary-container: light-dark(
+		oklch(0.942 0.032 256),
+		oklch(0.285 0.065 256)
+	);
+	--on-primary-container: light-dark(
+		oklch(0.36 0.14 258),
+		oklch(0.89 0.055 255)
+	);
+
+	--amber: light-dark(oklch(0.72 0.165 62), oklch(0.79 0.155 72));
+	--amber-container: light-dark(oklch(0.955 0.035 72), oklch(0.275 0.055 62));
+	--on-amber-container: light-dark(oklch(0.45 0.12 52), oklch(0.89 0.09 75));
+
+	--danger: light-dark(oklch(0.54 0.21 25), oklch(0.7 0.17 25));
+	--danger-container: light-dark(oklch(0.96 0.025 25), oklch(0.25 0.055 25));
+	--on-danger-container: light-dark(oklch(0.4 0.16 25), oklch(0.9 0.08 25));
+	--success: light-dark(oklch(0.62 0.16 148), oklch(0.75 0.13 150));
+
+	--inverse-surface: light-dark(oklch(0.24 0.016 255), oklch(0.92 0.008 250));
+	--inverse-on-surface: light-dark(
+		oklch(0.96 0.005 250),
+		oklch(0.18 0.014 255)
+	);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+}
+
+/*
+ * `@theme inline` makes Tailwind emit `var(--surface)` / `var(--primary)`
+ * directly in utilities instead of static values or extra `--color-*` vars,
+ * so runtime `data-theme` and `prefers-color-scheme` changes take effect.
+ */
+@theme inline {
+	--color-surface-dim: var(--surface-dim);
+	--color-surface: var(--surface);
+	--color-surface-container: var(--surface-container);
+	--color-surface-high: var(--surface-high);
+	--color-surface-translucent: var(--surface-translucent);
+
+	--color-on-surface: var(--on-surface);
+	--color-on-surface-variant: var(--on-surface-variant);
+	--color-outline: var(--outline);
+	--color-outline-variant: var(--outline-variant);
+
+	--color-primary: var(--primary);
+	--color-primary-hover: var(--primary-hover);
+	--color-on-primary: var(--on-primary);
+	--color-primary-container: var(--primary-container);
+	--color-on-primary-container: var(--on-primary-container);
+
+	--color-amber: var(--amber);
+	--color-amber-container: var(--amber-container);
+	--color-on-amber-container: var(--on-amber-container);
+
+	--color-danger: var(--danger);
+	--color-danger-container: var(--danger-container);
+	--color-on-danger-container: var(--on-danger-container);
+	--color-success: var(--success);
+
+	--color-inverse-surface: var(--inverse-surface);
+	--color-inverse-on-surface: var(--inverse-on-surface);
+}
+
 @layer base {
 	html,
 	body {
-		@apply text-gray-900 bg-gray-50;
+		@apply bg-surface-dim text-on-surface antialiased selection:bg-primary/20;
 	}
 
 	::view-transition-new(.toast):only-child {
@@ -15,6 +115,13 @@
 	::view-transition-old(.toast):only-child {
 		animation: slide-out 400ms;
 		animation-fill-mode: forwards;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		::view-transition-new(.toast):only-child,
+		::view-transition-old(.toast):only-child {
+			animation: none;
+		}
 	}
 
 	@keyframes slide-out {

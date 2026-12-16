@@ -1,93 +1,63 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	type MockInstance,
+	test,
+	vi,
+} from 'vitest';
 
-import { createLogger } from '../../src/lib/logger';
+import { createLogger } from '~/lib/logger';
 
 describe('Logger', () => {
+	let consoleSpy: MockInstance<typeof console.log>;
+	let logger: ReturnType<typeof createLogger>;
+
+	beforeEach(() => {
+		consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+		logger = createLogger();
+	});
+
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
 
-	test('logger.info logs with INFO severity', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-		let message = 'Test message';
-
-		logger.info(message);
+	test.each([
+		['info', 'INFO'],
+		['warn', 'WARNING'],
+		['error', 'ERROR'],
+	] as const)('logger.%s logs with %s severity', (method, severity) => {
+		logger[method]('Test message');
 
 		expect(consoleSpy).toHaveBeenCalledWith(
-			JSON.stringify({
-				severity: 'INFO',
-				message,
-			}),
+			JSON.stringify({ severity, message: 'Test message' }),
 		);
 	});
 
-	test('logger.warn logs with WARN severity', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-		let message = 'Test message';
-
-		logger.warn(message);
-
-		expect(consoleSpy).toHaveBeenCalledWith(
-			JSON.stringify({
-				severity: 'WARN',
-				message,
-			}),
-		);
-	});
-
-	test('logger.error logs with ERROR severity', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-		let message = 'Test message';
-
-		logger.error(message);
-
-		expect(consoleSpy).toHaveBeenCalledWith(
-			JSON.stringify({
-				severity: 'ERROR',
-				message,
-			}),
-		);
-	});
-
-	test('logger with object', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
+	test('logs structured object messages', () => {
 		let message = { message: 'Test message', foo: 'bar' };
-
 		logger.error(message);
 
 		expect(consoleSpy).toHaveBeenCalledWith(
-			JSON.stringify({
-				severity: 'ERROR',
-				...message,
-			}),
+			JSON.stringify({ severity: 'ERROR', ...message }),
 		);
 	});
 
 	test('adds persistent context to later log entries', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-		let message = 'Test message';
-
 		logger.addContext({ 'logging.googleapis.com/trace': 'traceId' });
-		logger.info(message);
+		logger.info('Test message');
 
 		expect(consoleSpy).toHaveBeenCalledWith(
 			JSON.stringify({
 				'logging.googleapis.com/trace': 'traceId',
 				severity: 'INFO',
-				message,
+				message: 'Test message',
 			}),
 		);
 	});
 
 	test('merges persistent and per-log context with per-log values winning', () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-
 		logger.addContext({ requestId: 'request-1', source: 'middleware' });
 		logger.error('Request failed', { code: 'NOT_FOUND', source: 'handler' });
 
@@ -103,9 +73,6 @@ describe('Logger', () => {
 	});
 
 	test('keeps context isolated between withContext calls', async () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-
 		await logger.withContext({ requestId: 'first' }, async () => {
 			logger.info('First request');
 		});
@@ -114,23 +81,12 @@ describe('Logger', () => {
 		});
 
 		expect(consoleSpy.mock.calls.map(([entry]) => JSON.parse(entry))).toEqual([
-			{
-				requestId: 'first',
-				severity: 'INFO',
-				message: 'First request',
-			},
-			{
-				requestId: 'second',
-				severity: 'INFO',
-				message: 'Second request',
-			},
+			{ requestId: 'first', severity: 'INFO', message: 'First request' },
+			{ requestId: 'second', severity: 'INFO', message: 'Second request' },
 		]);
 	});
 
 	test('preserves context across asynchronous work', async () => {
-		let consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		let logger = createLogger();
-
 		await logger.withContext({ requestId: 'request-1' }, async () => {
 			await Promise.resolve();
 			logger.warn('Still handling request');
@@ -138,7 +94,7 @@ describe('Logger', () => {
 
 		expect(JSON.parse(consoleSpy.mock.calls[0][0])).toEqual({
 			requestId: 'request-1',
-			severity: 'WARN',
+			severity: 'WARNING',
 			message: 'Still handling request',
 		});
 	});

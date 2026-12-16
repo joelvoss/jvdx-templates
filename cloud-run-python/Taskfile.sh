@@ -6,7 +6,7 @@ set -euo pipefail
 # START tasks
 
 start() {
-  echo "Starting server (Env: $0)..."
+  echo "Starting server (Env: ${1:-})..."
   setup_env "$@"
   uv sync
   uv run -m src.main
@@ -59,54 +59,58 @@ deploy() {
   echo "Deploying to Cloud Run..."
   gcloud --quiet run deploy "${NAME}" \
     --platform "managed" \
-    --project "${PROJECT}" \
+    --project "${GOOGLE_CLOUD_PROJECT}" \
     --region "${REGION}" \
     --image "${IMAGE_TAG}" \
+    --port "3000" \
     --service-account "${SERVICE_ACCOUNT}" \
     --max-instances "10" \
     --concurrency "80" \
     --cpu "1" \
     --memory "512Mi" \
-    --set-env-vars "PROJECT=${PROJECT}"
+    --update-env-vars "GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}" \
+    ${DEPLOY_FLAGS}
 }
 
 setup_env() {
   export NAME=$(grep -e '^name =' pyproject.toml | cut -d'=' -f2 | tr -d ' "')
   export VERSION=$(grep -e '^version =' pyproject.toml | cut -d'=' -f2 | tr -d ' "')
 
-  if [[ "$1" == "prod" ]]; then
-    export PYTHON_ENV="production"
-    export PROJECT="<CHANGE_ME>"
-    export REGION="europe-west3"
-    export SERVICE_ACCOUNT="<CHANGE_ME>@${PROJECT}.iam.gserviceaccount.com"
-  elif [[ "$1" == "dev" ]]; then
-    export PYTHON_ENV="development"
-    export PROJECT="<CHANGE_ME>"
-    export REGION="europe-west3"
-    export SERVICE_ACCOUNT="<CHANGE_ME>@${PROJECT}.iam.gserviceaccount.com"
-  else
-    echo "Unknown environment specified. Possible values: <prod|dev>"
-    exit 1
-  fi
+  case "${1:-}" in
+    prod) export PYTHON_ENV="production" ;;
+    dev) export PYTHON_ENV="development" ;;
+    *)
+      echo "Unknown environment specified. Possible values: <prod|dev>"
+      exit 1
+      ;;
+  esac
+
+  export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
+  export REGION="europe-west3"
+  export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
+  # e.g. "--allow-unauthenticated" for public services
+  export DEPLOY_FLAGS=""
 
   export ARTIFACT_REPO="${REGION}-docker.pkg.dev"
-  export IMAGE_TAG="${ARTIFACT_REPO}/${PROJECT}/docker/${NAME}:${VERSION}"
+  export IMAGE_TAG="${ARTIFACT_REPO}/${GOOGLE_CLOUD_PROJECT}/docker/${NAME}:${VERSION}"
 }
 
 help() {
-  echo "Usage: $0 <command>"
-  echo
-  echo "Commands:"
-  echo "  start <env>          Start the app locally. Possible values for <env>: <prod|dev>"
-  echo "  format               Format code"
-  echo "  lint                 Lint code"
-  echo "  test                 Run tests"
-  echo "  validate             Validate code"
-  echo "  deploy               Deploy to Cloud Run"
-  echo "  update_dependencies  Update dependency declarations and lock file"
-  echo "  setup_env            Setup environment variables for deployment"
-  echo "  help                 Show help"
-  echo
+  cat <<EOF
+Usage: $0 <command>
+
+Commands:
+  start <env>          Start the app locally. Possible values for <env>: <prod|dev>
+  format               Format code
+  lint                 Lint code
+  test                 Run tests
+  validate             Validate code
+  deploy               Deploy to Cloud Run
+  update_dependencies  Update dependency declarations and lock file
+  setup_env            Setup environment variables for deployment
+  help                 Show help
+
+EOF
 }
 
 # END tasks

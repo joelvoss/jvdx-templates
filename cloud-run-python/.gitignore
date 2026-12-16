@@ -20,3 +20,13 @@ htmlcov
 *.njsproj
 *.sln
 *.sw?
+
+# GCP credentials
+gha-creds-*.json
+*-sa.json
+
+# Env
+.env
+.env.*
+!.env.example
+!.env.test

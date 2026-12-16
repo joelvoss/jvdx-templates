@@ -2,7 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { getCookie, setCookie } from "@tanstack/react-start/server";
 
-import { csrfCookieName, csrfHeaderName } from "~/lib/cookies";
+import {
+	csrfCookieName,
+	csrfHeaderName,
+	sessionCookieName,
+} from "~/lib/cookies";
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -11,28 +15,38 @@ import { csrfCookieName, csrfHeaderName } from "~/lib/cookies";
 // environment variable. The fallback is only for development and should be
 // changed before deploying to production.
 const SESSION_SECRET_FALLBACK = "dev-only-session-secret-change-me-1234567890";
-const SESSION_COOKIE_NAME = "__app_session";
 const CSRF_BYTES = 24;
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Returns the session secret used for signing the anonymous session cookie. In
- * production, this must be set via the SESSION_SECRET environment variable and
- * be at least 32 characters long. In development, a fallback secret is used.
+ * Validates that `SESSION_SECRET` is configured safely in production. No-ops
+ * outside production or when `ALLOW_DEFAULT_SESSION_SECRET === "true"`.
+ */
+export function assertSessionSecretConfigured() {
+	if (
+		process.env.NODE_ENV !== "production" ||
+		process.env.ALLOW_DEFAULT_SESSION_SECRET === "true"
+	) {
+		return;
+	}
+
+	const secret = process.env.SESSION_SECRET;
+	if (!secret || secret.length < 32 || secret === SESSION_SECRET_FALLBACK) {
+		throw new Error(
+			"SESSION_SECRET must be set to at least 32 characters and differ from the development fallback in production",
+		);
+	}
+}
+
+/**
+ * Returns the HMAC secret used to sign anonymous session cookies, enforcing
+ * production configuration before falling back to the development secret.
  */
 function getSessionPassword() {
-	const secret = process.env.SESSION_SECRET;
-	if (process.env.NODE_ENV === "production") {
-		if (!secret || secret.length < 32) {
-			throw new Error(
-				"SESSION_SECRET must be set to at least 32 characters in production",
-			);
-		}
-		return secret;
-	}
-	return secret || SESSION_SECRET_FALLBACK;
+	assertSessionSecretConfigured();
+	return process.env.SESSION_SECRET || SESSION_SECRET_FALLBACK;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -44,8 +58,19 @@ type AnonymousSession = {
 
 ////////////////////////////////////////////////////////////////////////////////
 
+/**
+ * Computes a base64url HMAC-SHA256 signature for a session cookie payload.
+ */
+function signPayload(payload: string, secret: string) {
+	return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+/**
+ * Reads, verifies, and parses the signed anonymous session cookie. Returns
+ * undefined when the cookie is missing, malformed, tampered with, or expired.
+ */
 function readSignedSession(secret: string): AnonymousSession | undefined {
-	const cookie = getCookie(SESSION_COOKIE_NAME);
+	const cookie = getCookie(sessionCookieName);
 	if (!cookie) return;
 
 	const parts = cookie.split(".");
@@ -53,10 +78,7 @@ function readSignedSession(secret: string): AnonymousSession | undefined {
 	const [payload, signature] = parts;
 	if (!payload || !signature || !/^[\w-]+$/.test(payload)) return;
 
-	const expectedSignature = createHmac("sha256", secret)
-		.update(payload)
-		.digest("base64url");
-	if (!safeEqual(signature, expectedSignature)) return;
+	if (!safeEqual(signature, signPayload(payload, secret))) return;
 
 	try {
 		const data: unknown = JSON.parse(
@@ -83,12 +105,16 @@ function readSignedSession(secret: string): AnonymousSession | undefined {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Ensures the current request has an anonymous signed session and a CSRF token
- * bound to that session. The readable CSRF cookie exists only as a mirror of
- * the signed session state so the browser app can echo it in `x-app-csrf`.
+ * Ensures the request has a valid signed anonymous session and mirrors its
+ * CSRF token into a readable cookie so browser code can echo it in headers.
  */
 export function ensureAnonymousSession() {
 	const secret = getSessionPassword();
+	const baseCookieOptions = {
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "lax" as const,
+		path: "/",
+	};
 	let session = readSignedSession(secret);
 
 	if (!session) {
@@ -97,23 +123,16 @@ export function ensureAnonymousSession() {
 			expiresAt: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
 		};
 		const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
-		const signature = createHmac("sha256", secret)
-			.update(payload)
-			.digest("base64url");
-		setCookie(SESSION_COOKIE_NAME, `${payload}.${signature}`, {
-			secure: process.env.NODE_ENV === "production",
-			sameSite: "lax",
+		setCookie(sessionCookieName, `${payload}.${signPayload(payload, secret)}`, {
+			...baseCookieOptions,
 			httpOnly: true,
-			path: "/",
 			maxAge: SESSION_MAX_AGE_SECONDS,
 		});
 	}
 
 	setCookie(csrfCookieName, session.csrfToken, {
-		secure: process.env.NODE_ENV === "production",
-		sameSite: "lax",
+		...baseCookieOptions,
 		httpOnly: false,
-		path: "/",
 		maxAge: Math.ceil((session.expiresAt - Date.now()) / 1000),
 	});
 
@@ -123,9 +142,8 @@ export function ensureAnonymousSession() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates the incoming mutation request against the session's CSRF token and
- * the request's origin. Returns a string describing the violation if invalid,
- * or null if the request is valid.
+ * Validates a mutation request's origin, fetch metadata, and CSRF header
+ * against the active session token. Returns a violation message or null.
  */
 export function validateMutationRequest(request: Request, csrfToken?: string) {
 	if (!csrfToken) return "Missing session";
@@ -143,10 +161,8 @@ export function validateMutationRequest(request: Request, csrfToken?: string) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Checks if the request's origin is allowed by comparing the 'Origin' header to
- * the request URL's origin. Also checks the 'Sec-Fetch-Site' header to ensure
- * it's a same-origin request. This helps prevent CSRF attacks by ensuring that
- * the request is coming from the same site.
+ * Verifies that `Origin` matches the request URL origin and that
+ * `Sec-Fetch-Site`, when present, indicates a same-origin request.
  */
 function isAllowedOrigin(request: Request) {
 	const url = new URL(request.url);
@@ -166,10 +182,8 @@ function isAllowedOrigin(request: Request) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Performs a timing-safe comparison of two strings to prevent against timing
- * attacks. This is used to compare the CSRF token from the request header with
- * the token stored in the session without leaking timing information that
- * could be exploited by an attacker.
+ * Compares two strings in constant time so CSRF tokens and signatures can be
+ * checked without leaking timing information.
  */
 function safeEqual(left: string, right: string) {
 	const leftBuffer = Buffer.from(left);

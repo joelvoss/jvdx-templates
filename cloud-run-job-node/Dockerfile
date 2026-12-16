@@ -2,17 +2,13 @@ FROM node:26-trixie-slim AS build
 
 WORKDIR /app
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends jq \
- && rm -rf /var/lib/apt/lists/*
-
 COPY package.json package-lock.json Taskfile.sh tsconfig.json vite.config.ts ./
 
 RUN ["npm", "ci"]
 
 COPY src ./src
 
-RUN ["./Taskfile.sh", "build"]
+RUN ["bash", "./Taskfile.sh", "build"]
 
 ################################################################################
 
@@ -20,8 +16,7 @@ FROM node:26-trixie-slim AS prod-dependencies
 
 WORKDIR /app
 
-COPY --from=build /app/dist/package.json ./package.json
-COPY --from=build /app/dist/package-lock.json ./package-lock.json
+COPY --from=build /app/dist/package.json /app/dist/package-lock.json ./
 
 RUN ["npm", "ci", "--omit=dev"]
 

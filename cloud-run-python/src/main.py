@@ -3,10 +3,14 @@ import uvicorn
 from src.runtime import create_runtime
 from src.settings import settings
 
-# Create the FastAPI app using the runtime factory function
+# Server entrypoint kept separate from app assembly (`src/runtime.py`).
+# Exposing `app` at module level lets Uvicorn re-import `"src.main:app"` in
+# reload/worker subprocesses and lets external ASGI servers mount it directly.
 app = create_runtime()
 
 if __name__ == "__main__":
+    # Configure Uvicorn and Cloud Logging only when invoked as `python -m src.
+    # main`.
     uvicorn.run(
         "src.main:app",
         host=settings.HOST,
@@ -18,8 +22,8 @@ if __name__ == "__main__":
             "disable_existing_loggers": True,
             "formatters": {
                 "default": {
-                    "()": "src.utils.cloud_logging.CloudLoggingFormatter",
-                    "project": settings.PROJECT,
+                    "()": "src.lib.cloud_logging.CloudLoggingFormatter",
+                    "project": settings.GOOGLE_CLOUD_PROJECT,
                 },
             },
             "handlers": {

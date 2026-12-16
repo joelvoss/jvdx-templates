@@ -1,13 +1,12 @@
 import tailwindcss from "@tailwindcss/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
 /**
- * Vitest configuration file.
- * We use a separate Vitest config file instead of putting the config in
- * vite.config.ts to avoid loading unnecessary plugins during testing, which can
- * slow down the test runs.
+ * Configures isolated Node, browser, and integration test projects. Kept
+ * separate from `vite.config.ts` so test runs skip unnecessary build plugins.
  */
 export default defineConfig({
 	resolve: {
@@ -26,7 +25,16 @@ export default defineConfig({
 			},
 			{
 				extends: true,
-				plugins: [tailwindcss(), react({ compiler: true })],
+				plugins: [
+					tailwindcss(),
+					tanstackStart({
+						srcDirectory: "src",
+						serverFns: {
+							disableCsrfMiddlewareWarning: true,
+						},
+					}),
+					react({ compiler: true }),
+				],
 				optimizeDeps: {
 					include: ["@tanstack/react-router", "react-aria-components"],
 				},

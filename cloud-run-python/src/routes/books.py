@@ -1,71 +1,100 @@
-from typing import cast
+from typing import Annotated, Self, cast
 
-from fastapi import (
-    APIRouter,
-    Body,
-    Depends,
-    HTTPException,
-    Path,
-    Query,
-    Request,
-    status,
-)
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, model_validator
 
-from src.adapter.firestore import FirestoreClient
-from src.modules import books
+from src.adapters import firestore
+from src.lib.cache_control import cache_control
+
+# //////////////////////////////////////////////////////////////////////////////
 
 router = APIRouter(prefix="/books", tags=["books"])
 
 
-def get_client(request: Request) -> FirestoreClient:
-    return cast(FirestoreClient, request.app.state.firestore_client)
+class BookList(BaseModel):
+    """Collection of book records and its item count."""
+
+    books: list[firestore.Book]
+    total: int
 
 
-@router.get("")
-async def get_books(
-    client: FirestoreClient = Depends(get_client),
-    limit: int = Query(default=50, ge=1, le=100),
-    page_token: str | None = None,
-) -> books.BookList:
-    return await books.list_books(client, limit, page_token)
+class CreateBook(BaseModel):
+    """Payload for creating a book."""
+
+    title: str
+    author: str
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
-async def create_book(
-    client: FirestoreClient = Depends(get_client),
-    payload: books.CreateBook = Body(...),
-) -> books.Book:
-    return await books.create_book(client, payload)
+class UpdateBook(BaseModel):
+    """Payload for partially updating a book."""
+
+    title: str | None = None
+    author: str | None = None
+
+    @model_validator(mode="after")
+    def require_update(self) -> Self:
+        """Ensure at least one non-null field is provided for an update."""
+        for field in ("title", "author"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"Field '{field}' must be a string")
+        if self.title is None and self.author is None:
+            raise ValueError("At least one field (title or author) must be provided")
+        return self
 
 
-@router.get("/{book_id}")
-async def get_book(
-    client: FirestoreClient = Depends(get_client),
-    book_id: str = Path(...),
-) -> books.Book:
+# //////////////////////////////////////////////////////////////////////////////
+
+
+def get_client(request: Request) -> firestore.FirestoreClient:
+    """Return the shared Firestore client from application state."""
+    return cast(firestore.FirestoreClient, request.app.state.firestore_client)
+
+
+ClientDep = Annotated[firestore.FirestoreClient, Depends(get_client)]
+
+
+# //////////////////////////////////////////////////////////////////////////////
+
+
+@router.get("", dependencies=[Depends(cache_control())])
+async def get_books(client: ClientDep) -> BookList:
+    """List all books."""
+    items = await firestore.list_books(client)
+    return BookList(books=items, total=len(items))
+
+
+@router.post("")
+async def create_book(client: ClientDep, payload: CreateBook) -> dict[str, str]:
+    """Create a new book."""
+    await firestore.create_book(client, title=payload.title, author=payload.author)
+    return {"message": "ok"}
+
+
+@router.get("/{book_id}", dependencies=[Depends(cache_control())])
+async def get_book(client: ClientDep, book_id: str) -> firestore.Book:
+    """Retrieve a book by ID, returning 404 if it does not exist."""
     try:
-        return await books.get_book(client, book_id)
-    except books.BookNotFound as e:
+        return await firestore.get_book(client, book_id)
+    except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.patch("/{book_id}")
+@router.post("/{book_id}")
 async def update_book(
-    client: FirestoreClient = Depends(get_client),
-    book_id: str = Path(...),
-    payload: books.UpdateBook = Body(...),
-) -> books.Book:
+    client: ClientDep, book_id: str, payload: UpdateBook
+) -> dict[str, str]:
+    """Update supplied fields on a book, returning 404 if it does not exist."""
     try:
-        return await books.update_book(client, book_id, payload)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except books.BookNotFound as e:
+        await firestore.update_book(
+            client, book_id, payload.model_dump(exclude_unset=True)
+        )
+    except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    return {"message": "ok"}
 
 
-@router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_book(
-    client: FirestoreClient = Depends(get_client),
-    book_id: str = Path(...),
-) -> None:
-    await books.delete_book(client, book_id)
+@router.delete("/{book_id}")
+async def delete_book(client: ClientDep, book_id: str) -> dict[str, str]:
+    """Delete a book by ID."""
+    await firestore.delete_book(client, book_id)
+    return {"message": "ok"}

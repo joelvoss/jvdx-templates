@@ -14,8 +14,7 @@ const Route = getRouteApi("/{-$locale}/books/new/");
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * New Book Component.
- * Displays a form to create a new book.
+ * Submits new book records through `BookForm` and redirects on success.
  */
 export function NewBook() {
 	const t = useTranslations("routes.books.form");
@@ -35,16 +34,9 @@ export function NewBook() {
 		},
 	});
 
-	const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-		e.preventDefault();
-		e.stopPropagation();
-		const data = new FormData(e.currentTarget);
-		mutate(data);
-	};
-
 	return (
 		<BookForm
-			onSubmit={handleSubmit}
+			onSubmit={mutate}
 			isPending={isPending}
 			globalErrorTitle={t("createErrorTitle")}
 			submitLabel={t("actions.create")}

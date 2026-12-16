@@ -12,51 +12,10 @@ import type { Variables } from '~/types';
 
 export let books = new Hono<{ Variables: Variables }>();
 
-// NOTE(joel): GET /v1/books
-// Get all books from the 'books' collection.
-books.get('/', cacheControl(), async (c) => {
-	let books = await Firestore.getBooks();
-	let total = books.length;
-	return c.json({ books, total });
-});
-
-////////////////////////////////////////////////////////////////////////////////
-
 let CreateBookSchema = v.object({
 	title: v.string(),
 	author: v.string(),
 });
-
-// NOTE(joel): POST /v1/books
-// Create a new book in the 'books' collection.
-books.post(
-	'/',
-	validator('json', (value) => validate(CreateBookSchema, value)),
-	async (c) => {
-		let { title, author } = c.req.valid('json');
-		await Firestore.createBook({ title, author });
-		return c.json({ message: 'ok' });
-	},
-);
-
-////////////////////////////////////////////////////////////////////////////////
-
-// NOTE(joel): GET /v1/books/:id
-// Get a book from the 'books' collection by its ID.
-// If the book does not exist, return a 404 Not Found.
-books.get('/:id', cacheControl(), async (c) => {
-	let id = c.req.param('id');
-	let book = await Firestore.getBook({ id });
-	if (!book) {
-		throw new HTTPException(404, {
-			code: 'NOT_FOUND',
-			message: `Book with ID '${id}' not found`,
-		});
-	}
-	return c.json(book);
-});
-
-////////////////////////////////////////////////////////////////////////////////
 
 let UpdateBookSchema = v.pipe(
 	v.object({
@@ -69,38 +28,56 @@ let UpdateBookSchema = v.pipe(
 	),
 );
 
-// NOTE(joel): POST /v1/books/:id
-// Update a book in the 'books' collection by its ID.
-// If the book does not exist, return a 404 Not Found.
+/**
+ * Builds a 404 exception for a missing book ID.
+ */
+function bookNotFound(id: string) {
+	return new HTTPException(404, {
+		code: 'NOT_FOUND',
+		message: `Book with ID '${id}' not found`,
+	});
+}
+
+////////////////////////////////////////////////////////////////////////////////
+
+books.get('/', cacheControl(), async (c) => {
+	let items = await Firestore.getBooks();
+	return c.json({ books: items, total: items.length });
+});
+
+books.post(
+	'/',
+	validator('json', (value) => validate(CreateBookSchema, value)),
+	async (c) => {
+		await Firestore.createBook(c.req.valid('json'));
+		return c.json({ message: 'ok' });
+	},
+);
+
+books.get('/:id', cacheControl(), async (c) => {
+	let id = c.req.param('id');
+	let book = await Firestore.getBook({ id });
+	if (!book) throw bookNotFound(id);
+	return c.json(book);
+});
+
 books.post(
 	'/:id',
 	validator('json', (value) => validate(UpdateBookSchema, value)),
 	async (c) => {
 		let id = c.req.param('id');
-		let { title, author } = c.req.valid('json');
 		try {
-			await Firestore.updateBook({ id, title, author });
+			await Firestore.updateBook({ id, ...c.req.valid('json') });
 		} catch (err) {
-			let code = (err as { code?: number }).code;
-			if (code === 5) {
-				throw new HTTPException(404, {
-					code: 'NOT_FOUND',
-					message: `Book with ID '${id}' not found`,
-				});
-			}
+			// Firestore gRPC status 5 indicates NOT_FOUND.
+			if ((err as { code?: number }).code === 5) throw bookNotFound(id);
 			throw err;
 		}
 		return c.json({ message: 'ok' });
 	},
 );
 
-////////////////////////////////////////////////////////////////////////////////
-
-// NOTE(joel): DELETE /v1/books/:id
-// Delete a book from the 'books' collection by its ID.
-// If the book does not exist, do nothing but return a 200 OK.
 books.delete('/:id', async (c) => {
-	let id = c.req.param('id');
-	await Firestore.deleteBook({ id });
+	await Firestore.deleteBook({ id: c.req.param('id') });
 	return c.json({ message: 'ok' });
 });

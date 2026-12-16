@@ -1,26 +1,34 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { main, run } from '~/index';
+
 ////////////////////////////////////////////////////////////////////////////////
 // Mocks
 
-let mockListBooks = vi.fn();
-let mockClose = vi.fn();
-let mockAddContext = vi.fn();
-let mockInfo = vi.fn();
-let mockError = vi.fn();
+const mocks = vi.hoisted(() => ({
+	listBooks: vi.fn(),
+	close: vi.fn(),
+	withContext: vi.fn(
+		(_context: Record<string, unknown>, callback: () => unknown) => callback(),
+	),
+	info: vi.fn(),
+	warn: vi.fn(),
+	error: vi.fn(),
+}));
 
 vi.mock('~/adapters/firestore', () => ({
 	Firestore: {
-		listBooks: mockListBooks,
-		close: mockClose,
+		listBooks: mocks.listBooks,
+		close: mocks.close,
 	},
 }));
 
 vi.mock('~/lib/logger', () => ({
 	logger: {
-		addContext: mockAddContext,
-		info: mockInfo,
-		error: mockError,
+		withContext: mocks.withContext,
+		info: mocks.info,
+		warn: mocks.warn,
+		error: mocks.error,
 	},
 }));
 
@@ -28,62 +36,99 @@ vi.mock('~/lib/logger', () => ({
 // Tests
 
 describe('Cloud Run job entrypoint', () => {
-	let main: typeof import('../src/index').main;
-	let run: typeof import('../src/index').run;
-
-	beforeEach(async () => {
-		vi.resetModules();
+	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.unstubAllEnvs();
-		process.exitCode = undefined;
-
-		mockClose.mockResolvedValue(undefined);
-		main = (await import('../src/index')).main;
-		run = (await import('../src/index')).run;
+		mocks.close.mockResolvedValue(undefined);
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 		process.exitCode = undefined;
 	});
 
-	test('runs the job, logs normalized task metadata, and closes Firestore', async () => {
+	test('runs the job and closes Firestore', async () => {
 		vi.stubEnv('CLOUD_RUN_TASK_INDEX', '2');
 		vi.stubEnv('CLOUD_RUN_TASK_ATTEMPT', '1');
-		mockListBooks.mockResolvedValue([
+		mocks.listBooks.mockResolvedValue([
 			{ id: 'book-1', title: 'Dune', author: 'Frank Herbert' },
 			{ id: 'book-2', title: 'Neuromancer', author: 'William Gibson' },
 		]);
 
 		await main();
 
-		expect(mockAddContext).toHaveBeenCalledWith({
-			taskIndex: 2,
-			taskAttempt: 1,
-		});
-		expect(mockInfo).toHaveBeenNthCalledWith(1, 'Cloud Run job started');
-		expect(mockInfo).toHaveBeenNthCalledWith(2, 'Cloud Run job finished', {
+		expect(mocks.withContext).not.toHaveBeenCalled();
+		expect(mocks.info).toHaveBeenNthCalledWith(1, 'Cloud Run job started');
+		expect(mocks.info).toHaveBeenNthCalledWith(2, 'Cloud Run job finished', {
 			processedBooks: 2,
 		});
-		expect(mockClose).toHaveBeenCalledTimes(1);
+		expect(mocks.close).toHaveBeenCalledTimes(1);
 	});
 
 	test('closes Firestore when the job fails', async () => {
-		let error = new Error('Firestore unavailable');
-		mockListBooks.mockRejectedValue(error);
+		const error = new Error('Firestore unavailable');
+		mocks.listBooks.mockRejectedValue(error);
 
 		await expect(main()).rejects.toThrow(error);
 
-		expect(mockClose).toHaveBeenCalledTimes(1);
+		expect(mocks.close).toHaveBeenCalledTimes(1);
 	});
 
 	test('logs failures and sets a non-zero exit code', async () => {
-		let error = new Error('Firestore unavailable');
-		mockListBooks.mockRejectedValue(error);
+		vi.stubEnv('CLOUD_RUN_TASK_INDEX', '3');
+		vi.stubEnv('CLOUD_RUN_TASK_ATTEMPT', '2');
+		const error = new Error('Firestore unavailable');
+		mocks.listBooks.mockRejectedValue(error);
 
 		await run();
 
-		expect(mockError).toHaveBeenCalledWith('Firestore unavailable', { error });
+		expect(mocks.withContext).toHaveBeenCalledTimes(1);
+		expect(mocks.withContext).toHaveBeenCalledWith(
+			{ taskIndex: 3, taskAttempt: 2 },
+			expect.any(Function),
+		);
+		expect(mocks.error).toHaveBeenCalledWith('Firestore unavailable', {
+			error,
+		});
 		expect(process.exitCode).toBe(1);
+	});
+
+	test('closes Firestore and exits non-zero on SIGTERM', async () => {
+		const onSpy = vi.spyOn(process, 'on').mockReturnThis();
+		const offSpy = vi.spyOn(process, 'off').mockReturnThis();
+		const exitSpy = vi
+			.spyOn(process, 'exit')
+			.mockImplementation(() => undefined as never);
+
+		let resolveListBooks: ((books: never[]) => void) | undefined;
+		mocks.listBooks.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveListBooks = resolve;
+				}),
+		);
+
+		const runPromise = run();
+		await Promise.resolve();
+
+		const handler = onSpy.mock.calls.find(([sig]) => sig === 'SIGTERM')?.[1] as
+			| ((signal: NodeJS.Signals) => Promise<void>)
+			| undefined;
+		expect(handler).toBeDefined();
+
+		await handler?.('SIGTERM');
+		await handler?.('SIGTERM');
+
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).toHaveBeenCalledWith('Received SIGTERM, shutting down', {
+			signal: 'SIGTERM',
+		});
+		expect(mocks.close).toHaveBeenCalledTimes(1);
+		expect(exitSpy).toHaveBeenCalledWith(1);
+
+		resolveListBooks?.([]);
+		await runPromise;
+		expect(offSpy).toHaveBeenCalledWith('SIGTERM', handler);
+		expect(offSpy).toHaveBeenCalledWith('SIGINT', handler);
 	});
 });

@@ -356,6 +356,9 @@ describe("lib/i18n", () => {
 	});
 
 	describe("translation catalogs", () => {
+		/**
+		 * Collects sorted dot-paths for every string leaf in a catalog.
+		 */
 		function collectLeafKeys(
 			obj: Record<string, unknown>,
 			prefix = "",

@@ -4,13 +4,11 @@ import {
 	type QueryKey,
 } from "@tanstack/react-query";
 import {
-	type AnyRouter,
 	createRouter,
 	type NavigateOptions,
 	type ToOptions,
 } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
-import { Fragment } from "react";
 import { RouterProvider as RACRouteProvider } from "react-aria-components";
 
 import {
@@ -27,22 +25,19 @@ import { NotFoundComponent } from "~/shared/not-found";
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Creates and returns the application router. This function is being
- * executed on both the server and the client.
+ * Creates the application router with React Query, React Aria, and i18n
+ * providers configured for both server rendering and browser hydration.
  */
 export async function getRouter() {
-	// NOTE(joel): Setup a shared QueryClient instance for the router context.
-	const queryClient: QueryClient = new QueryClient({
+	const queryClient = new QueryClient({
 		defaultOptions: {
 			queries: {
 				refetchOnWindowFocus: false,
 			},
 		},
 		mutationCache: new MutationCache({
-			// NOTE(joel): Mutations declare the query keys they affect so every
-			// caller gets consistent refetching after the server has committed the
-			// change. The returned Promise also waits for those invalidations to
-			// finish.
+			// Wait for every query key declared in `mutation.meta.invalidates` to
+			// refetch before settling the mutation.
 			onSuccess: (_data, _variables, _context, mutation) =>
 				Promise.all(
 					(mutation.meta?.invalidates ?? []).map((queryKey) =>
@@ -55,9 +50,6 @@ export async function getRouter() {
 		}),
 	});
 
-	// NOTE(joel): Fetch the current locale and messages before creating the
-	// router since we need to provide them in the router context for the intl
-	// integration.
 	const { locale } = getCurrentLocale();
 	const messages = await getCurrentMessages(locale);
 
@@ -72,21 +64,32 @@ export async function getRouter() {
 		notFoundMode: "root",
 		defaultErrorComponent: ErrorComponent,
 		defaultNotFoundComponent: NotFoundComponent,
-		// NOTE(joel): Configures how the router will rewrite the location between
-		// the actual href and the internal href of the router.
 		rewrite: {
 			input: ({ url }) => deLocalizeUrl(url),
 			output: ({ url }) => localizeUrl(url),
 		},
 	});
 
-	// NOTE(joel): Order matters for these setup functions since they all use the
-	// `Wrap` pattern to provide context to the entire router. The i18n
-	// integration needs to be set up before the SSR query integration since the
-	// latter relies on the i18n context to provide the correct messages for
-	// hydration.
-	setupRouterUseI18nIntegration({ router });
-	setupRouterReactAriaIntegration({ router });
+	// Wrap with React Aria and i18n before SSR Query integration so hydrated
+	// components have access to locale messages (inline script injected in
+	// `routes/__root.tsx`).
+	router.options.Wrap = ({ children }) => (
+		<RACRouteProvider
+			navigate={(href, routerOpts) =>
+				router.navigate({ ...href, ...routerOpts })
+			}
+			useHref={(href) => router.buildLocation(href).href}
+		>
+			<I18nProvider
+				locale={locale}
+				messages={messages}
+				timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
+			>
+				{children}
+			</I18nProvider>
+		</RACRouteProvider>
+	);
+
 	setupRouterSsrQueryIntegration({
 		router,
 		queryClient,
@@ -97,63 +100,6 @@ export async function getRouter() {
 
 ////////////////////////////////////////////////////////////////////////////////
 
-/**
- * Sets up React Aria integration for the given router.
- * We use the same `Wrap` pattern as in the React Query integration to provide
- * the necessary context to React Aria components.
- */
-function setupRouterReactAriaIntegration<Router extends AnyRouter>(opts: {
-	router: Router;
-}) {
-	const OGWrap = opts.router.options.Wrap || Fragment;
-
-	opts.router.options.Wrap = ({ children }) => {
-		return (
-			<RACRouteProvider
-				navigate={(href, routerOpts) =>
-					opts.router.navigate({ ...href, ...routerOpts })
-				}
-				useHref={(href) => opts.router.buildLocation(href).href}
-			>
-				<OGWrap>{children}</OGWrap>
-			</RACRouteProvider>
-		);
-	};
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-/**
- * Sets up our intl integration for the given router.
- * Important: We also need to render a script tag with the current messages on
- * the client to prevent an extra round trip to fetch messages after hydration.
- * This is done in `routes/__root.tsx`, since script-tags need be rendered
- * inside the `<body>` tag (and `<OGWrap>` wraps the entire router, including
- * the html and head tags).
- */
-function setupRouterUseI18nIntegration<Router extends AnyRouter>(opts: {
-	router: Router;
-}) {
-	const OGWrap = opts.router.options.Wrap || Fragment;
-	const OGContext = opts.router.options.context || {};
-
-	opts.router.options.Wrap = ({ children }) => {
-		const { locale, messages } = OGContext.i18n || {};
-		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		return (
-			<>
-				<I18nProvider locale={locale} messages={messages} timeZone={tz}>
-					<OGWrap>{children}</OGWrap>
-				</I18nProvider>
-			</>
-		);
-	};
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-// NOTE: Configure the type of the `href` and `routerOptions` props on all
-// React Aria components.
 declare module "react-aria-components" {
 	interface RouterConfig {
 		href: ToOptions;
@@ -161,7 +107,6 @@ declare module "react-aria-components" {
 	}
 }
 
-// NOTE: Extend the mutation meta to include invalidation information.
 declare module "@tanstack/react-query" {
 	interface Register {
 		mutationMeta: {

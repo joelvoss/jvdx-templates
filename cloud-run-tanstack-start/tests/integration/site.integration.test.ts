@@ -1,5 +1,3 @@
-import { spawn, type ChildProcess } from "node:child_process";
-
 import {
 	chromium,
 	type Browser,
@@ -17,6 +15,8 @@ import {
 } from "vitest";
 
 import type { Book } from "~/features/books/schema";
+
+import { spawnIpcServer } from "../fixtures/process-helpers";
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -74,10 +74,8 @@ const SEEDED_BOOKS: Book[] = [
 	},
 ];
 
-let serverProcess: ChildProcess;
+let server: Awaited<ReturnType<typeof spawnIpcServer<ServerReadyMessage>>>;
 let baseURL = "";
-let serverLogs = "";
-let ipcMessageId = 0;
 let browser: Browser;
 let context: BrowserContext | undefined;
 let page: Page;
@@ -85,26 +83,17 @@ let pageErrors: string[] = [];
 
 ////////////////////////////////////////////////////////////////////////////////
 
-function sendStoreCommand(command: StoreCommand) {
-	const id = ++ipcMessageId;
-	return new Promise<Book[]>((resolve, reject) => {
-		const timeout = setTimeout(() => {
-			serverProcess.off("message", onMessage);
-			reject(new Error(`Timed out waiting for store command\n${serverLogs}`));
-		}, 5000);
-
-		function onMessage(message: { id?: number; books: Book[] }) {
-			if (message.id !== id) return;
-			clearTimeout(timeout);
-			serverProcess.off("message", onMessage);
-			resolve(message.books);
-		}
-
-		serverProcess.on("message", onMessage);
-		serverProcess.send({ id, ...command });
-	});
+/**
+ * Sends a Firestore fixture command over IPC and returns the stored books.
+ */
+async function sendStoreCommand(command: StoreCommand) {
+	const reply = await server.request<{ id?: number; books: Book[] }>(command);
+	return reply.books;
 }
 
+/**
+ * Opens a fresh Playwright browser context and tracks uncaught page errors.
+ */
 async function openPage() {
 	context = await browser.newContext({ baseURL });
 	page = await context.newPage();
@@ -118,75 +107,23 @@ async function openPage() {
 
 describe("site browser integration", () => {
 	beforeAll(async () => {
-		serverProcess = spawn(
-			"node",
-			["./tests/fixtures/site-integration-server.mjs"],
+		server = await spawnIpcServer<ServerReadyMessage>(
+			"./tests/fixtures/site-integration-server.mjs",
 			{
-				cwd: process.cwd(),
-				env: {
-					...process.env,
-					NODE_ENV: "development",
-					SESSION_SECRET: "site-integration-secret-at-least-32-characters",
-					K_SERVICE: "",
-				},
-				stdio: ["ignore", "pipe", "pipe", "ipc"],
+				NODE_ENV: "development",
+				SESSION_SECRET: "site-integration-secret-at-least-32-characters",
+				K_SERVICE: "",
 			},
+			STARTUP_TIMEOUT_MS - 1_000,
 		);
-
-		serverProcess.stdout?.on("data", (chunk) => {
-			serverLogs += String(chunk);
-		});
-		serverProcess.stderr?.on("data", (chunk) => {
-			serverLogs += String(chunk);
-		});
-
-		const ready = await new Promise<ServerReadyMessage>((resolve, reject) => {
-			const timeout = setTimeout(() => {
-				reject(
-					new Error(`Site integration server did not start\n${serverLogs}`),
-				);
-			}, STARTUP_TIMEOUT_MS - 1000);
-
-			serverProcess.once("error", (error) => {
-				clearTimeout(timeout);
-				reject(error);
-			});
-			serverProcess.once("exit", (code) => {
-				clearTimeout(timeout);
-				reject(
-					new Error(
-						`Site integration server exited early (${code})\n${serverLogs}`,
-					),
-				);
-			});
-			serverProcess.once("message", (message: ServerReadyMessage) => {
-				clearTimeout(timeout);
-				resolve(message);
-			});
-		});
-
-		expect(ready.type).toBe("ready");
-		baseURL = ready.baseURL;
+		expect(server.ready.type).toBe("ready");
+		baseURL = server.ready.baseURL;
 		browser = await chromium.launch();
 	}, STARTUP_TIMEOUT_MS);
 
 	afterAll(async () => {
 		await browser?.close();
-		if (
-			!serverProcess ||
-			serverProcess.exitCode !== null ||
-			serverProcess.signalCode !== null
-		) {
-			return;
-		}
-		await new Promise<void>((resolve) => {
-			const timeout = setTimeout(() => serverProcess.kill("SIGKILL"), 6000);
-			serverProcess.once("exit", () => {
-				clearTimeout(timeout);
-				resolve();
-			});
-			serverProcess.kill("SIGTERM");
-		});
+		await server?.stop();
 	}, 15_000);
 
 	beforeEach(async () => {
@@ -206,7 +143,13 @@ describe("site browser integration", () => {
 			expect(response?.status()).toBe(200);
 
 			const headers = response?.headers() ?? {};
-			expect(headers["x-frame-options"]).toBe("SAMEORIGIN");
+			expect(headers["content-security-policy"]).toContain(
+				"default-src 'self'",
+			);
+			expect(headers["permissions-policy"]).toBe(
+				"camera=(), microphone=(), geolocation=()",
+			);
+			expect(headers["x-frame-options"]).toBe("DENY");
 			expect(headers["x-content-type-options"]).toBe("nosniff");
 			expect(headers["referrer-policy"]).toBe("no-referrer");
 			expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
@@ -240,6 +183,70 @@ describe("site browser integration", () => {
 			const csrfCookie = cookies.find((c) => c.name === "__app_csrf");
 			expect(sessionCookie?.httpOnly).toBe(true);
 			expect(csrfCookie?.value).toBeTruthy();
+			expect(pageErrors).toEqual([]);
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"toggles light and dark themes, updates tokens, and persists across reloads",
+		async () => {
+			await page.goto("/", { waitUntil: "networkidle" });
+
+			const html = page.locator("html");
+			expect(await html.getAttribute("data-theme")).toBeNull();
+
+			const getBodyColors = () =>
+				page.evaluate(() => {
+					const styles = getComputedStyle(document.body);
+					return {
+						backgroundColor: styles.backgroundColor,
+						color: styles.color,
+					};
+				});
+
+			const lightColors = await getBodyColors();
+
+			const toDarkButton = page.getByRole("button", {
+				name: "Switch to dark mode",
+			});
+			await expect(toDarkButton.isVisible()).resolves.toBe(true);
+			await toDarkButton.click();
+
+			expect(await html.getAttribute("data-theme")).toBe("dark");
+			const toLightButton = page.getByRole("button", {
+				name: "Switch to light mode",
+			});
+			await expect(toLightButton.isVisible()).resolves.toBe(true);
+
+			const darkColors = await getBodyColors();
+			expect(darkColors.backgroundColor).not.toBe(lightColors.backgroundColor);
+			expect(darkColors.color).not.toBe(lightColors.color);
+
+			const darkCookie = (await context!.cookies()).find(
+				(c) => c.name === "__app_theme",
+			);
+			expect(darkCookie?.value).toBe("dark");
+
+			await page.reload({ waitUntil: "networkidle" });
+			expect(await html.getAttribute("data-theme")).toBe("dark");
+			expect(await getBodyColors()).toEqual(darkColors);
+			await expect(
+				page.getByRole("button", { name: "Switch to light mode" }).isVisible(),
+			).resolves.toBe(true);
+
+			await page.getByRole("button", { name: "Switch to light mode" }).click();
+			expect(await html.getAttribute("data-theme")).toBe("light");
+			expect(await getBodyColors()).toEqual(lightColors);
+
+			const lightCookie = (await context!.cookies()).find(
+				(c) => c.name === "__app_theme",
+			);
+			expect(lightCookie?.value).toBe("light");
+
+			await page.reload({ waitUntil: "networkidle" });
+			expect(await html.getAttribute("data-theme")).toBe("light");
+			expect(await getBodyColors()).toEqual(lightColors);
 			expect(pageErrors).toEqual([]);
 		},
 		TEST_TIMEOUT_MS,

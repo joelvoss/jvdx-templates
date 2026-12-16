@@ -29,6 +29,17 @@ import { Route as BookRoute } from "~/routes/{-$locale}/books/$id/route";
 
 ////////////////////////////////////////////////////////////////////////////////
 
+/**
+ * Builds a `FormData` instance from a plain key-value record.
+ */
+function toFormData(fields: Record<string, string | Blob>) {
+	const fd = new FormData();
+	for (const [key, value] of Object.entries(fields)) {
+		fd.append(key, value);
+	}
+	return fd;
+}
+
 describe("features/books/client", () => {
 	beforeEach(() => {
 		createBookMock.mockReset();
@@ -36,6 +47,7 @@ describe("features/books/client", () => {
 		deleteBookMock.mockReset();
 		getBookMock.mockReset();
 	});
+
 	it("builds stable query keys", () => {
 		expect(booksQueryOptions({ sort: undefined }).queryKey).toEqual([
 			"books",
@@ -51,64 +63,52 @@ describe("features/books/client", () => {
 	});
 
 	it("wires mutation invalidation keys", () => {
-		const createOpts = createBookMutationOpts();
-		expect(createOpts.meta).toEqual({ invalidates: [["books"]] });
-
-		const updateOpts = updateBookMutationOpts({ id: "1" });
-		expect(updateOpts.meta).toEqual({
+		expect(createBookMutationOpts().meta).toEqual({
+			invalidates: [["books"]],
+		});
+		expect(updateBookMutationOpts({ id: "1" }).meta).toEqual({
 			invalidates: [["books"], ["book", "1"]],
 		});
-
-		const deleteOpts = deleteBookMutationOpts({ id: "1" });
-		expect(deleteOpts.meta).toEqual({
+		expect(deleteBookMutationOpts({ id: "1" }).meta).toEqual({
 			invalidates: [["books"], ["book", "1"]],
 		});
 	});
 
 	it("createBookMutationOpts trims and drops empty form values", async () => {
 		const opts = createBookMutationOpts();
-		const fd = new FormData();
-		fd.set("title", " New Book ");
-		fd.set("author", "   ");
-		fd.set("isbn", "978-1111111111");
-		fd.set("publishedYear", "2024");
+		const fd = toFormData({
+			title: " New Book ",
+			author: "   ",
+			isbn: "978-1111111111",
+			publishedYear: "2024",
+		});
 
-		await expect(
-			Promise.resolve().then(() => (opts as any).mutationFn(fd)),
-		).rejects.toMatchObject({
-			issues: {
-				nested: expect.any(Object),
-			},
+		await expect((opts as any).mutationFn(fd)).rejects.toMatchObject({
+			issues: { nested: expect.any(Object) },
 		});
 	});
 
 	it("createBookMutationOpts ignores non-string FormData entries", async () => {
 		const opts = createBookMutationOpts();
-		const fd = new FormData();
-		fd.set("title", " New Book ");
-		fd.set("author", "Someone");
-		fd.set("isbn", "not-an-isbn");
-		fd.set("publishedYear", "2024");
-		fd.append("coverImageUrl", new Blob(["x"], { type: "text/plain" }));
+		const fd = toFormData({
+			title: " New Book ",
+			author: "Someone",
+			isbn: "not-an-isbn",
+			publishedYear: "2024",
+			coverImageUrl: new Blob(["x"], { type: "text/plain" }),
+		});
 
-		await expect(
-			Promise.resolve().then(() => (opts as any).mutationFn(fd)),
-		).rejects.toMatchObject({
+		await expect((opts as any).mutationFn(fd)).rejects.toMatchObject({
 			issues: expect.any(Object),
 		});
 	});
 
 	it("updateBookMutationOpts requires id in the FormData", async () => {
 		const opts = updateBookMutationOpts({ id: "1" });
-		const fd = new FormData();
-		fd.set("title", "Updated");
+		const fd = toFormData({ title: "Updated" });
 
-		await expect(
-			Promise.resolve().then(() => (opts as any).mutationFn(fd)),
-		).rejects.toMatchObject({
-			issues: {
-				nested: expect.any(Object),
-			},
+		await expect((opts as any).mutationFn(fd)).rejects.toMatchObject({
+			issues: { nested: expect.any(Object) },
 		});
 	});
 
@@ -119,15 +119,13 @@ describe("features/books/client", () => {
 		updateBookMock.mockRejectedValueOnce(new Error("Book not found"));
 		deleteBookMock.mockRejectedValueOnce(new Error("Forbidden"));
 
-		const createFd = new FormData();
-		createFd.set("title", "New Book");
-		createFd.set("author", "Someone");
-		createFd.set("isbn", "978-1111111111");
-		createFd.set("publishedYear", "2024");
-
-		const updateFd = new FormData();
-		updateFd.set("id", "book-1");
-		updateFd.set("title", "Updated");
+		const createFd = toFormData({
+			title: "New Book",
+			author: "Someone",
+			isbn: "978-1111111111",
+			publishedYear: "2024",
+		});
+		const updateFd = toFormData({ id: "book-1", title: "Updated" });
 
 		await expect(
 			(createBookMutationOpts() as any).mutationFn(createFd),

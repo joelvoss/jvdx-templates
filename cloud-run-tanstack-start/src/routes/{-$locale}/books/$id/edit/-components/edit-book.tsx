@@ -18,8 +18,7 @@ const Route = getRouteApi("/{-$locale}/books/$id/edit/");
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Edit Book Component.
- * Displays a form to edit book details.
+ * Loads the current book and submits edits through `BookForm`.
  */
 export function EditBook() {
 	const { id } = Route.useParams();
@@ -39,18 +38,11 @@ export function EditBook() {
 		},
 	});
 
-	const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-		e.preventDefault();
-		e.stopPropagation();
-		const data = new FormData(e.currentTarget);
-		mutate(data);
-	};
-
 	return (
 		<BookForm
 			id={id}
 			book={data}
-			onSubmit={handleSubmit}
+			onSubmit={mutate}
 			isPending={isPending}
 			globalErrorTitle={t("updateErrorTitle")}
 			submitLabel={t("actions.save")}
@@ -63,53 +55,41 @@ export function EditBook() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Edit Book Skeleton Component.
- * Displays a loading skeleton while book details are being fetched.
+ * Renders a pulsing form placeholder while the book record is loading.
  */
 export function EditBookSkeleton() {
 	return (
-		<div className="space-y-8 rounded-lg bg-white p-6 shadow-md">
-			<div className="animate-pulse space-y-9">
-				{/* Title */}
+		<div className="rounded-xl border border-outline-variant bg-surface p-6 sm:p-8">
+			<div className="animate-pulse space-y-6">
 				<div>
-					<div className="mb-2 h-4 w-16 rounded bg-gray-200"></div>
-					<div className="h-10 w-full rounded bg-gray-300"></div>
+					<div className="mb-2 h-4 w-16 rounded bg-surface-container"></div>
+					<div className="h-10 w-full rounded-lg bg-surface-high"></div>
 				</div>
-
-				{/* Author */}
 				<div>
-					<div className="mb-2 h-3 w-20 rounded bg-gray-200"></div>
-					<div className="h-10 w-full rounded bg-gray-300"></div>
+					<div className="mb-2 h-4 w-20 rounded bg-surface-container"></div>
+					<div className="h-10 w-full rounded-lg bg-surface-high"></div>
 				</div>
-
-				{/* ISBN */}
+				<div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+					<div>
+						<div className="mb-2 h-4 w-14 rounded bg-surface-container"></div>
+						<div className="h-10 w-full rounded-lg bg-surface-high"></div>
+					</div>
+					<div>
+						<div className="mb-2 h-4 w-28 rounded bg-surface-container"></div>
+						<div className="h-10 w-full rounded-lg bg-surface-high"></div>
+					</div>
+				</div>
 				<div>
-					<div className="mb-2 h-3 w-16 rounded bg-gray-200"></div>
-					<div className="h-10 w-full rounded bg-gray-300"></div>
+					<div className="mb-2 h-4 w-24 rounded bg-surface-container"></div>
+					<div className="h-24 w-full rounded-lg bg-surface-high"></div>
 				</div>
-
-				{/* Published Year */}
 				<div>
-					<div className="mb-2 h-3 w-24 rounded bg-gray-200"></div>
-					<div className="h-10 w-full rounded bg-gray-300"></div>
+					<div className="mb-2 h-4 w-32 rounded bg-surface-container"></div>
+					<div className="h-10 w-full rounded-lg bg-surface-high"></div>
 				</div>
-
-				{/* Description */}
-				<div>
-					<div className="mb-2 h-3 w-24 rounded bg-gray-200"></div>
-					<div className="h-24 w-full rounded bg-gray-300"></div>
-				</div>
-
-				{/* Cover Image URL */}
-				<div>
-					<div className="mb-2 h-3 w-32 rounded bg-gray-200"></div>
-					<div className="h-10 w-full rounded bg-gray-300"></div>
-				</div>
-
-				{/* Actions */}
-				<div className="flex gap-4">
-					<div className="h-10 flex-1 rounded bg-gray-300"></div>
-					<div className="h-10 flex-1 rounded bg-gray-200"></div>
+				<div className="flex flex-col-reverse gap-3 border-t border-outline-variant pt-6 sm:flex-row sm:justify-end">
+					<div className="h-10 w-full rounded-full bg-surface-container sm:w-24"></div>
+					<div className="h-10 w-full rounded-full bg-surface-high sm:w-32"></div>
 				</div>
 			</div>
 		</div>
@@ -119,16 +99,23 @@ export function EditBookSkeleton() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Edit Book Error Component.
- * Displays an error message when book details fail to load.
+ * Renders the fallback message when loading the book for editing fails.
  */
 export function EditBookError(_props: ErrorComponentProps) {
 	const t = useTranslations("routes.books.details");
 
 	return (
-		<div className="space-y-6 rounded-lg bg-white p-6 shadow-md py-6 text-center">
-			<p className="text-lg text-gray-500">{t("errorTitle")}</p>
-			<p className="text-sm text-gray-400">{t("errorSubtitle")}</p>
+		<div
+			role="alert"
+			className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-container p-6 text-on-danger-container"
+		>
+			<svg className="mt-0.5 size-5 shrink-0" aria-hidden="true">
+				<use href="#alert-circle" />
+			</svg>
+			<div className="min-w-0 flex-1">
+				<p className="font-medium">{t("errorTitle")}</p>
+				<p className="mt-1 text-sm opacity-90">{t("errorSubtitle")}</p>
+			</div>
 		</div>
 	);
 }

@@ -9,13 +9,14 @@ import {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Flattens nested segment arrays, collapses adjacent strings, and assigns
- * unique React keys to sibling elements in the resulting array.
+ * Flattens nested segment arrays, merges adjacent strings, and assigns stable
+ * React keys to sibling elements in the resulting list.
  */
 function collapseSegments(segments: (string | ReactNode)[]) {
 	if (segments.length === 0) return "";
 
 	const collapsed: (string | ReactNode)[] = [];
+	// Recursively appends flattened segments and keys valid React elements.
 	const pushFlat = (seg: string | ReactNode) => {
 		if (Array.isArray(seg)) {
 			for (const item of seg) pushFlat(item);
@@ -50,9 +51,8 @@ function collapseSegments(segments: (string | ReactNode)[]) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Resolves a self-closing tag by looking up the corresponding render function
- * or React element in the values object. Falls back to the raw tag string if
- * missing or if rendering throws.
+ * Renders a self-closing tag via the matching callback or React element in
+ * `values`, falling back to the literal tag text if missing or throwing.
  */
 function resolveSelfClosingTag(
 	fullTag: string,
@@ -78,8 +78,8 @@ function resolveSelfClosingTag(
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Resolves a wrapping tag by formatting its inner content and passing the
- * result to the corresponding render function if provided.
+ * Formats the inner content of a paired tag and passes the resulting children
+ * to the matching renderer in `values`, falling back to the children on error.
  */
 function resolveWrappingTag(
 	tagName: string,
@@ -107,8 +107,8 @@ function resolveWrappingTag(
 const TAG_RE = /^[a-zA-Z0-9_-]+(\/)?$/;
 
 /**
- * Finds the index of the matching closing tag for `tagName`, accounting for
- * nested tags with the same name and skipping `{...}` ICU blocks.
+ * Finds the matching closing tag for `tagName`, balancing nested tags with the
+ * same name while skipping over `{...}` ICU blocks.
  */
 function findClosingTag(
 	message: string,
@@ -150,13 +150,8 @@ function findClosingTag(
 }
 
 /**
- * Formats a rich message by parsing the input string for custom tags,
- * processing any ICU syntax, and replacing tags with corresponding React
- * elements based on the provided values. It handles both self-closing and
- * wrapping tags, allowing for dynamic content rendering while preserving the
- * structure of the message. The function also includes error handling to
- * ensure that any issues during rendering do not break the overall message
- * formatting.
+ * Parses custom self-closing and paired markup tags alongside ICU placeholders,
+ * returning either a plain string or a keyed array of React nodes and strings.
  */
 export function formatRichMessage(
 	message: string,
@@ -166,15 +161,11 @@ export function formatRichMessage(
 	if (!message) return "";
 
 	const handlers: ICUFormatHandlers<ReactNode> = {
-		handleValue(value) {
-			if (isValidElement(value) || Array.isArray(value)) {
-				return value as ReactNode;
-			}
-			return String(value !== undefined ? value : "");
-		},
-		recurse(raw, vals) {
-			return formatRichMessage(raw, vals, locale);
-		},
+		handleValue: (value) =>
+			isValidElement(value) || Array.isArray(value)
+				? (value as ReactNode)
+				: String(value !== undefined ? value : ""),
+		recurse: (raw, vals) => formatRichMessage(raw, vals, locale),
 	};
 
 	const result: (string | ReactNode)[] = [];

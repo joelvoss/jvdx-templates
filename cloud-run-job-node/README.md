@@ -6,10 +6,12 @@ A Cloud Run Job template written in Node.js.
 
 - Node.js 26+
 - Docker for local container smoke tests
+- Bash and `jq` for `Taskfile.sh`
+- Google Cloud CLI (`gcloud`) for Cloud Run deployment and execution
 
 ## Development
 
-Validate the template:
+Validate the template (typecheck, lint, and tests):
 
 ```shell
 ./Taskfile.sh validate
@@ -21,19 +23,64 @@ Build the production bundle:
 ./Taskfile.sh build
 ```
 
-Run the job locally.
+Run the job locally in development mode:
 
 ```shell
 ./Taskfile.sh start dev
 ```
 
+Run the built job locally:
+
+```shell
+./Taskfile.sh start prod
+```
+
+Or run the container locally with Application Default Credentials:
+
+```shell
+./Taskfile.sh start docker
+```
+
+## Environment Variables
+
+- `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_ATTEMPT`: Set automatically by Cloud
+  Run Jobs (default to `0` locally) and attached to every log entry via
+  `logger.withContext`.
+- `GOOGLE_CLOUD_PROJECT`: Optional GCP project ID passed to Cloud Run Jobs on
+  deployment (`--update-env-vars`).
+- `GOOGLE_APPLICATION_CREDENTIALS`: Path to a service account or ADC JSON file
+  (mounted automatically by `./Taskfile.sh start docker`).
+
 ## Deployment
 
-Set the placeholder values in `Taskfile.sh`, then deploy with:
+Before deploying, replace the `<CHANGE_ME>` placeholders in `setup_env` inside
+`Taskfile.sh` (`GOOGLE_CLOUD_PROJECT`, `SERVICE_ACCOUNT`, and `DEPLOY_FLAGS` if
+needed) and in `.github/workflows/deploy.yml` (`workload_identity_provider`,
+`service_account`).
+
+Deploy manually with:
 
 ```shell
 ./Taskfile.sh deploy dev
 ```
+
+Or push a `dev-*` / `prod-*` tag to trigger automated Cloud Run Job deployment
+via `.github/workflows/deploy.yml`.
+
+Before deploying, ensure the following are in place:
+
+- `gcloud`, Bash, and `jq` are installed; the intended deployer account is
+  authenticated.
+- The project exists, has billing enabled, and has these APIs enabled:
+  - `run.googleapis.com`
+  - `artifactregistry.googleapis.com`
+  - `firestore.googleapis.com`
+- The `europe-west3/docker` Artifact Registry repository exists.
+- The runtime service account exists and has `roles/datastore.user`.
+- The deployer has `roles/run.developer`, `roles/iam.serviceAccountUser` on the
+  runtime service account, and `roles/artifactregistry.reader` on the image
+  repository.
+- A Firestore database exists.
 
 Run the deployed job:
 
@@ -65,4 +112,4 @@ with `[skip ci]`, pushes a version tag, and creates a GitHub Release
 
 ## License
 
-MIT
+[MIT](./LICENSE)

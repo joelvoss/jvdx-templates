@@ -46,6 +46,7 @@ COPY --chown=65532:65532 --from=build /app/src /app/src
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/.venv/lib/python3.13/site-packages:/app
 ENV PYTHON_ENV=production
+ENV PORT=3000
 
 EXPOSE 3000
 

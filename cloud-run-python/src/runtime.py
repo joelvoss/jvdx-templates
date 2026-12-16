@@ -1,40 +1,41 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.adapter import firestore
-from src.routes import books
-from src.settings import Settings, settings
-from src.utils.cloud_logging import CloudLoggingMiddleware
-from src.utils.exception_handlers import (
+from src.adapters import firestore
+from src.lib.cloud_logging import CloudLoggingMiddleware
+from src.lib.exception_handlers import (
     handle_general_exception,
     handle_http_exception,
     handle_validation_exception,
 )
-from src.utils.secure_headers import SecureHeadersMiddleware
+from src.lib.secure_headers import SecureHeadersMiddleware
+from src.routes import books
+from src.settings import Settings, settings
+
+# Application factory kept separate from server startup (`src/main.py`) so
+# tests and external ASGI servers can construct isolated FastAPI instances
+# via `create_runtime()` without importing or running Uvicorn.
 
 
 def create_runtime(runtime_settings: Settings | None = None) -> FastAPI:
-    """
-    Factory function to create and configure the FastAPI app.
-    This function initializes the FastAPI app, sets up middleware, exception
-    handlers, and includes API routes. It also manages the lifespan of the app,
-    ensuring that the Firestore database connection is properly initialized and
-    closed.
+    """Create and configure the FastAPI application.
 
     Args:
-        runtime_settings (Settings | None): Optional settings to override the default settings.
+        runtime_settings: Optional settings overriding the defaults.
+
     Returns:
-        FastAPI: The configured FastAPI app instance.
+        The configured FastAPI application.
     """
     active_settings = runtime_settings or settings
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        """Initialize and close the Firestore client across app lifespan."""
         app.state.firestore_client = firestore.init_client()
         try:
             yield
@@ -48,30 +49,28 @@ def create_runtime(runtime_settings: Settings | None = None) -> FastAPI:
         openapi_url=None,
         lifespan=lifespan,
         exception_handlers={
-            404: handle_http_exception,
             500: handle_general_exception,
             RequestValidationError: handle_validation_exception,
-            HTTPException: handle_http_exception,
+            StarletteHTTPException: handle_http_exception,
         },
     )
+    app.state.settings = active_settings
 
     app.add_middleware(CloudLoggingMiddleware)
     app.add_middleware(SecureHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.all_cors_origins,
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
-    @app.get("/", tags=["health"], status_code=200)
-    async def health(request: Request) -> JSONResponse:
-        await firestore.check_connection(request.app.state.firestore_client)
-        return JSONResponse({"message": "ok"}, status_code=200)
+    @app.get("/", tags=["health"])
+    async def health() -> dict[str, str]:
+        """Return an OK healthcheck response."""
+        return {"message": "ok"}
 
-    router = APIRouter()
-    router.include_router(books.router)
-    app.include_router(router, prefix=active_settings.API_V1_PREFIX)
+    app.include_router(books.router, prefix=active_settings.API_V1_PREFIX)
 
     return app

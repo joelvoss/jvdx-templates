@@ -3,6 +3,7 @@ import {
 	type NextRequest,
 	NextResponse,
 } from 'next/server';
+import { getHost } from '@/lib/api-handler';
 import type { ChainableMiddleware } from '@/types';
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -21,6 +22,13 @@ const errMsg = 'CSRF check failed';
  */
 export function withCsrf(next: ChainableMiddleware): ChainableMiddleware {
 	return async (request: NextRequest, event: NextFetchEvent) => {
+		if (
+			request.nextUrl.pathname === '/api' ||
+			request.nextUrl.pathname.startsWith('/api/')
+		) {
+			return next(request, event);
+		}
+
 		const method = request.method.toLowerCase();
 		if (csrfSafeMethods.includes(method)) return next(request, event);
 
@@ -38,7 +46,8 @@ export function withCsrf(next: ChainableMiddleware): ChainableMiddleware {
 				}
 
 				const parsed = new URL(origin);
-				if (parsed.host !== request.headers.get('host')) {
+				const host = getHost(request);
+				if (!host || parsed.host !== host) {
 					throw new Error(errMsg);
 				}
 			} else {

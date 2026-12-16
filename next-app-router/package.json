@@ -1,10 +1,13 @@
 {
-  "name": "next-app-cloud-run",
-  "description": "Next.js (app router) Cloud Run Service",
+  "name": "next-app-router",
+  "description": "A Next.js App Router Cloud Run service template",
   "version": "0.0.1",
-  "author": "Joel Voss <mail@joelvoss.com>",
+  "author": "Joel Voß <mail@joelvoss.de>",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "start": "./Taskfile.sh",
     "test": "./Taskfile.sh test"

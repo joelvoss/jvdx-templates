@@ -20,24 +20,28 @@ interface ErrorBoundaryState {
 }
 
 /**
- * Error Boundary Component.
- * Catches errors in the component tree and renders a fallback UI.
+ * React error boundary that renders a fallback UI for subtree failures and
+ * automatically resets when `getResetKey` changes.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps> {
 	state: ErrorBoundaryState = { error: null };
 
+	// Syncs the latest reset key from props into state.
 	static getDerivedStateFromProps(props: ErrorBoundaryProps) {
 		return { resetKey: props.getResetKey?.() };
 	}
 
+	// Captures errors thrown by descendant components into boundary state.
 	static getDerivedStateFromError(error: Error) {
 		return { error };
 	}
 
+	// Clears the captured error so children can render again.
 	reset() {
 		this.setState({ error: null });
 	}
 
+	// Resets a captured error once `getResetKey` returns a new value.
 	componentDidUpdate(
 		_prevProps: ErrorBoundaryProps,
 		prevState: ErrorBoundaryState,
@@ -47,26 +51,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps> {
 		}
 	}
 
+	//Renders children normally or delegates to the fallback when errored.
 	render() {
 		if (this.state.error) {
 			let error: Error | null = this.state.error;
-			// NOTE(joel): Customize not found errors.
 			if (isNotFound(this.state.error)) {
 				error = new Error("The requested resource was not found");
 			}
-			// NOTE(joel): If the resetKey has changed, don't render the error.
+			// Suppress stale errors while a reset key transition is in flight.
 			if (this.state.resetKey !== this.props.getResetKey?.()) {
 				error = null;
 			}
-			const errorProps = {
-				error,
-				reset: () => {
-					this.reset();
-				},
-			};
+			const errorProps = { error, reset: () => this.reset() };
 
-			// NOTE(joel): If fallback is a function, call it with props; otherwise
-			// render directly.
 			if (typeof this.props.fallback === "function") {
 				return createElement(this.props.fallback, errorProps);
 			}

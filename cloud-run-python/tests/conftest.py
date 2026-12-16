@@ -16,16 +16,13 @@ def mock_firestore_client() -> MagicMock:
 
 @pytest.fixture
 def app(mock_firestore_client: MagicMock):
-    """
-    Create the FastAPI application with Firestore fully mocked out.
+    """Create the FastAPI application with Firestore calls mocked out.
 
-    Patches init_client, get_client, and close_client so no GCP credentials
-    are required and the lifespan runs cleanly in tests.
+    Patches init_client and close_client so tests run without GCP credentials.
     """
     with (
-        patch("src.adapter.firestore.init_client", return_value=mock_firestore_client),
-        patch("src.adapter.firestore.check_connection", new=AsyncMock()),
-        patch("src.adapter.firestore.close_client", new=AsyncMock()),
+        patch("src.adapters.firestore.init_client", return_value=mock_firestore_client),
+        patch("src.adapters.firestore.close_client", new=AsyncMock()),
     ):
         application = create_runtime()
         application.state.firestore_client = mock_firestore_client
@@ -34,7 +31,7 @@ def app(mock_firestore_client: MagicMock):
 
 @pytest.fixture
 async def async_client(app):
-    """Async HTTP client wired to the test app via ASGI transport."""
+    """Yield an async HTTP client wired to the test app via ASGI transport."""
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:

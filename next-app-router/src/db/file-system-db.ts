@@ -6,13 +6,18 @@ import { resolve } from 'node:path';
  * It is not production ready, but it is good enough for this demo.
  * Data is stored in a JSON file located at `<root>/tmp/file-system-db.json`.
  */
-class FileSystemDBClient {
-	private dbPath = resolve('.', 'tmp');
-	private dbFile = resolve(this.dbPath, 'file-system-db.json');
+export class FileSystemDBClient {
+	private dbPath: string;
+	private dbFile: string;
 	private mutationQueue = Promise.resolve();
 
+	constructor(dbPath = resolve('.', 'tmp')) {
+		this.dbPath = dbPath;
+		this.dbFile = resolve(this.dbPath, 'file-system-db.json');
+	}
+
 	private _init() {
-		if (!fs.existsSync(this.dbPath)) {
+		if (!fs.existsSync(this.dbFile)) {
 			fs.mkdirSync(this.dbPath, { recursive: true });
 			fs.writeFileSync(this.dbFile, JSON.stringify({}), { encoding: 'utf-8' });
 		}

@@ -2,34 +2,28 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { HTTPException } from '~/lib/http-exception';
+import { books } from '~/routes/books';
 
 ////////////////////////////////////////////////////////////////////////////////
 // Mocks
 
-let mockGetBooks = vi.fn();
-let mockCreateBook = vi.fn();
-let mockGetBook = vi.fn();
-let mockUpdateBook = vi.fn();
-let mockDeleteBook = vi.fn();
+let firestoreMocks = vi.hoisted(() => ({
+	getBooks: vi.fn(),
+	createBook: vi.fn(),
+	getBook: vi.fn(),
+	updateBook: vi.fn(),
+	deleteBook: vi.fn(),
+}));
 
-vi.mock('~/adapters/firestore', () => {
-	return {
-		Firestore: {
-			getBooks: mockGetBooks,
-			createBook: mockCreateBook,
-			getBook: mockGetBook,
-			updateBook: mockUpdateBook,
-			deleteBook: mockDeleteBook,
-		},
-	};
-});
+vi.mock('~/adapters/firestore', () => ({ Firestore: firestoreMocks }));
 
 ////////////////////////////////////////////////////////////////////////////////
 
-async function createApp() {
-	let { books } = await import('~/routes/books');
+/**
+ * Creates an app mounting `/v1/books` with JSON error handling.
+ */
+function createApp() {
 	let app = new Hono();
-
 	app.onError((err) => {
 		let httpErr =
 			err instanceof HTTPException
@@ -40,10 +34,19 @@ async function createApp() {
 					});
 		return httpErr.getResponse();
 	});
-
 	app.route('/v1/books', books);
-
 	return app;
+}
+
+/**
+ * Sends a JSON POST request to the given path on the test app.
+ */
+function postJson(app: Hono, path: string, payload: unknown) {
+	return app.request(path, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(payload),
+	});
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -51,29 +54,29 @@ async function createApp() {
 describe('books routes', () => {
 	let app: Hono;
 
-	beforeEach(async () => {
+	beforeEach(() => {
 		vi.resetAllMocks();
-		app = await createApp();
+		app = createApp();
 	});
 
 	test('GET /v1/books returns all books with total count and cache headers', async () => {
-		let books = [
+		let items = [
 			{ id: '1', title: 'The Pragmatic Programmer', author: 'Andy Hunt' },
 			{ id: '2', title: 'Clean Code', author: 'Robert C. Martin' },
 		];
-
-		mockGetBooks.mockResolvedValueOnce(books);
+		firestoreMocks.getBooks.mockResolvedValueOnce(items);
 
 		let response = await app.request('/v1/books');
 
 		expect(response.status).toBe(200);
-		expect(mockGetBooks).toHaveBeenCalledTimes(1);
+		expect(firestoreMocks.getBooks).toHaveBeenCalledTimes(1);
 		expect(response.headers.get('Cache-Control')).toBe(
 			'public, max-age=300, s-maxage=600, stale-while-revalidate',
 		);
-
-		let body = await response.json();
-		expect(body).toEqual({ books, total: books.length });
+		expect(await response.json()).toEqual({
+			books: items,
+			total: items.length,
+		});
 	});
 
 	test('GET /v1/books/:id returns the requested book when it exists', async () => {
@@ -82,112 +85,88 @@ describe('books routes', () => {
 			title: 'Test Driven Development',
 			author: 'Kent Beck',
 		};
-
-		mockGetBook.mockResolvedValueOnce(book);
+		firestoreMocks.getBook.mockResolvedValueOnce(book);
 
 		let response = await app.request('/v1/books/book-123');
 
 		expect(response.status).toBe(200);
-		expect(mockGetBook).toHaveBeenCalledWith({ id: 'book-123' });
-
-		let body = await response.json();
-		expect(body).toEqual(book);
+		expect(firestoreMocks.getBook).toHaveBeenCalledWith({ id: 'book-123' });
+		expect(await response.json()).toEqual(book);
 	});
 
 	test('GET /v1/books/:id returns 404 when the book does not exist', async () => {
-		mockGetBook.mockResolvedValueOnce(null);
+		firestoreMocks.getBook.mockResolvedValueOnce(null);
 
 		let response = await app.request('/v1/books/missing');
 
 		expect(response.status).toBe(404);
-
-		let body = await response.json();
-		expect(body).toEqual({
+		expect(await response.json()).toEqual({
 			code: 'NOT_FOUND',
 			message: "Book with ID 'missing' not found",
 		});
 	});
 
 	test('POST /v1/books creates a book when payload is valid', async () => {
-		mockCreateBook.mockResolvedValueOnce(true);
+		firestoreMocks.createBook.mockResolvedValueOnce(true);
 
 		let payload = { title: 'New Book', author: 'New Author' };
-		let response = await app.request('/v1/books', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(payload),
-		});
+		let response = await postJson(app, '/v1/books', payload);
 
 		expect(response.status).toBe(200);
-		expect(mockCreateBook).toHaveBeenCalledWith(payload);
-
-		let body = await response.json();
-		expect(body).toEqual({ message: 'ok' });
+		expect(firestoreMocks.createBook).toHaveBeenCalledWith(payload);
+		expect(await response.json()).toEqual({ message: 'ok' });
 	});
 
 	test('POST /v1/books returns a validation error for invalid payloads', async () => {
-		let response = await app.request('/v1/books', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ title: 'Incomplete Book' }),
+		let response = await postJson(app, '/v1/books', {
+			title: 'Incomplete Book',
 		});
 
 		expect(response.status).toBe(400);
-		expect(mockCreateBook).not.toHaveBeenCalled();
-
-		let body = await response.json();
-		expect(body).toEqual({
+		expect(firestoreMocks.createBook).not.toHaveBeenCalled();
+		expect(await response.json()).toEqual({
 			code: 'VALIDATION_ERROR',
 			message: 'Invalid key: Expected "author" but received undefined',
 		});
 	});
 
 	test('POST /v1/books/:id updates a book when payload is valid', async () => {
-		mockUpdateBook.mockResolvedValueOnce(true);
+		firestoreMocks.updateBook.mockResolvedValueOnce(true);
 
 		let payload = { title: 'Updated Title', author: 'Updated Author' };
-		let response = await app.request('/v1/books/book-123', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(payload),
-		});
+		let response = await postJson(app, '/v1/books/book-123', payload);
 
 		expect(response.status).toBe(200);
-		expect(mockUpdateBook).toHaveBeenCalledWith({ id: 'book-123', ...payload });
-
-		let body = await response.json();
-		expect(body).toEqual({ message: 'ok' });
+		expect(firestoreMocks.updateBook).toHaveBeenCalledWith({
+			id: 'book-123',
+			...payload,
+		});
+		expect(await response.json()).toEqual({ message: 'ok' });
 	});
 
 	test('POST /v1/books/:id returns 404 when the book update fails with code 5', async () => {
-		mockUpdateBook.mockRejectedValueOnce({ code: 5 });
+		firestoreMocks.updateBook.mockRejectedValueOnce({ code: 5 });
 
-		let response = await app.request('/v1/books/book-404', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ title: 'Updated Title' }),
+		let response = await postJson(app, '/v1/books/book-404', {
+			title: 'Updated Title',
 		});
 
 		expect(response.status).toBe(404);
-
-		let body = await response.json();
-		expect(body).toEqual({
+		expect(await response.json()).toEqual({
 			code: 'NOT_FOUND',
 			message: "Book with ID 'book-404' not found",
 		});
 	});
 
 	test('DELETE /v1/books/:id deletes a book and returns ok', async () => {
-		mockDeleteBook.mockResolvedValueOnce(true);
+		firestoreMocks.deleteBook.mockResolvedValueOnce(true);
 
 		let response = await app.request('/v1/books/book-123', {
 			method: 'DELETE',
 		});
 
 		expect(response.status).toBe(200);
-		expect(mockDeleteBook).toHaveBeenCalledWith({ id: 'book-123' });
-
-		let body = await response.json();
-		expect(body).toEqual({ message: 'ok' });
+		expect(firestoreMocks.deleteBook).toHaveBeenCalledWith({ id: 'book-123' });
+		expect(await response.json()).toEqual({ message: 'ok' });
 	});
 });

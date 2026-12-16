@@ -23,3 +23,13 @@ types
 *.njsproj
 *.sln
 *.sw?
+
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
+
+# GCP credentials
+*-sa.json
+gha-creds-*.json

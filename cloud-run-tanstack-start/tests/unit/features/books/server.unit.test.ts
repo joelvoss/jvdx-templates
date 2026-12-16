@@ -66,16 +66,22 @@ const seededBooks: Book[] = [
 	},
 ];
 
+const validBookInput = {
+	title: "Test Book",
+	author: "Someone",
+	isbn: "978-0132350884",
+	publishedYear: 2020,
+};
+
 ////////////////////////////////////////////////////////////////////////////////
 
-async function importDb() {
-	vi.resetModules();
-	return import("~/features/books/server");
-}
-
+/**
+ * Resets the in-memory Firestore seed and imports fresh book server fns.
+ */
 async function setupDb(books = seededBooks) {
 	resetFirestore(books);
-	return importDb();
+	vi.resetModules();
+	return import("~/features/books/server");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -148,52 +154,40 @@ describe("features/books/server", () => {
 
 	describe("CreateBookSchema", () => {
 		it("converts publishedYear strings to numbers", async () => {
-			const parsed = v.safeParse(CreateBookSchema, {
-				title: "Test Book",
-				author: "Someone",
-				isbn: "978-0132350884",
+			const parsed = v.parse(CreateBookSchema, {
+				...validBookInput,
 				publishedYear: "2020",
 			});
 
-			expect(parsed.success).toBe(true);
-			if (parsed.success) {
-				expect(parsed.output.publishedYear).toBe(2020);
-			}
+			expect(parsed.publishedYear).toBe(2020);
 		});
 
 		it("rejects invalid ISBN", async () => {
-			const parsed = v.safeParse(CreateBookSchema, {
-				title: "Test Book",
-				author: "Someone",
-				isbn: "not-an-isbn",
-				publishedYear: 2020,
-			});
-
-			expect(parsed.success).toBe(false);
+			expect(
+				v.safeParse(CreateBookSchema, {
+					...validBookInput,
+					isbn: "not-an-isbn",
+				}).success,
+			).toBe(false);
 		});
 
 		it("rejects invalid coverImageUrl when provided", async () => {
-			const parsed = v.safeParse(CreateBookSchema, {
-				title: "Test Book",
-				author: "Someone",
-				isbn: "978-0132350884",
-				publishedYear: 2020,
-				coverImageUrl: "not-a-url",
-			});
-
-			expect(parsed.success).toBe(false);
+			expect(
+				v.safeParse(CreateBookSchema, {
+					...validBookInput,
+					coverImageUrl: "not-a-url",
+				}).success,
+			).toBe(false);
 		});
 
 		it("rejects invalid publishedYear values", async () => {
 			for (const publishedYear of [999, 2024.5, Infinity]) {
-				const parsed = v.safeParse(CreateBookSchema, {
-					title: "Test Book",
-					author: "Someone",
-					isbn: "978-0132350884",
-					publishedYear,
-				});
-
-				expect(parsed.success).toBe(false);
+				expect(
+					v.safeParse(CreateBookSchema, {
+						...validBookInput,
+						publishedYear,
+					}).success,
+				).toBe(false);
 			}
 		});
 	});
@@ -201,18 +195,15 @@ describe("features/books/server", () => {
 	describe("createBook", () => {
 		it("creates a new book with deterministic timestamps", async () => {
 			const db = await setupDb();
-
-			const parsed = v.safeParse(CreateBookSchema, {
+			const data = v.parse(CreateBookSchema, {
 				title: "New Book",
 				author: "New Author",
 				isbn: "978-1111111111",
 				description: "A long enough description",
 				publishedYear: "2024",
 			});
-			expect(parsed.success).toBe(true);
-			if (!parsed.success) return;
 
-			const book = await db.createBook({ data: parsed.output });
+			const book = await db.createBook({ data });
 
 			expect(book.id).toBe("book-3");
 			expect(book.coverImageUrl).toBe("");
@@ -226,17 +217,13 @@ describe("features/books/server", () => {
 
 		it("rejects duplicate ISBNs", async () => {
 			const db = await setupDb();
-
-			const parsed = v.safeParse(CreateBookSchema, {
+			const data = v.parse(CreateBookSchema, {
+				...validBookInput,
 				title: "Dup",
 				author: "Author",
-				isbn: "978-0132350884",
-				publishedYear: 2020,
 			});
-			expect(parsed.success).toBe(true);
-			if (!parsed.success) return;
 
-			await expect(db.createBook({ data: parsed.output })).rejects.toThrow(
+			await expect(db.createBook({ data })).rejects.toThrow(
 				"A book with this ISBN already exists.",
 			);
 		});
@@ -295,16 +282,13 @@ describe("features/books/server", () => {
 
 		it("rejects ISBN collisions across different books", async () => {
 			const db = await setupDb();
-
-			const createParsed = v.safeParse(CreateBookSchema, {
+			const data = v.parse(CreateBookSchema, {
 				title: "Third",
 				author: "Author",
 				isbn: "978-2222222222",
 				publishedYear: 2020,
 			});
-			expect(createParsed.success).toBe(true);
-			if (!createParsed.success) return;
-			await db.createBook({ data: createParsed.output });
+			await db.createBook({ data });
 
 			await expect(
 				db.updateBook({ data: { id: "book-3", isbn: "978-0132350884" } }),

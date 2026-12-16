@@ -14,6 +14,9 @@ vi.mock("@tanstack/react-start/server-entry", () => {
 	};
 });
 
+/**
+ * Reloads `~/server` cleanly so mocks apply to the imported entrypoint.
+ */
 async function importServer() {
 	vi.resetModules();
 	return await import("~/server");

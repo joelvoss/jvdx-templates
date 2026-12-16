@@ -3,10 +3,10 @@ name: Validate
 on:
   push:
     branches:
-    - main
+      - main
   pull_request:
     branches:
-    - main
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,12 +22,14 @@ jobs:
     steps:
       - name: ⬇️ Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: ⎔ Setup node
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: 'npm'
+          cache: "npm"
 
       - name: 📥 Download dependencies
         run: npm ci

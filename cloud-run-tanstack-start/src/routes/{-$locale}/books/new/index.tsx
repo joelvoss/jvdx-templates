@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 
-import { useTranslations } from "~/shared/i18n";
-import { translations } from "~/shared/i18n";
+import { translations, useTranslations } from "~/shared/i18n";
 
 import { NewBook } from "./-components/new-book";
+
+////////////////////////////////////////////////////////////////////////////////
 
 export const Route = createFileRoute("/{-$locale}/books/new/")({
 	component: RouteComponent,
@@ -16,6 +17,11 @@ export const Route = createFileRoute("/{-$locale}/books/new/")({
 	},
 });
 
+////////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Renders the new-book creation page with a back link to the catalog.
+ */
 function RouteComponent() {
 	const t = useTranslations("routes.books");
 
@@ -24,11 +30,18 @@ function RouteComponent() {
 			<div className="mb-6">
 				<Link
 					to="/{-$locale}/books"
-					className="text-sm text-sky-600 hover:text-sky-700"
+					className="-ms-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface pointer-coarse:min-h-11 pointer-coarse:px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
 				>
-					{t("backToBooks")}
+					<svg className="size-4 shrink-0 rtl:rotate-180" aria-hidden="true">
+						<use href="#arrow-left" />
+					</svg>
+					<span>{t("backToBooks").replace(/^←\s*/, "")}</span>
 				</Link>
 			</div>
+
+			<h1 className="mb-6 text-2xl font-semibold tracking-tight text-balance text-on-surface sm:text-3xl">
+				{t("addNewBook")}
+			</h1>
 
 			<NewBook />
 		</div>
