@@ -4,9 +4,18 @@ import { withCsrf } from '@/lib/csrf-middleware';
 
 const mockNext = vi.fn(async () => NextResponse.next());
 
-function createRequest({ method = 'POST', headers = {} } = {}) {
+function createRequest({
+	method = 'POST',
+	headers = {},
+	pathname = '/',
+}: {
+	method?: string;
+	headers?: Record<string, string>;
+	pathname?: string;
+} = {}) {
 	return {
 		method,
+		nextUrl: { pathname },
 		headers: {
 			get: (key: string) => headers[key.toLowerCase()] || '',
 		},
@@ -69,6 +78,21 @@ describe('withCsrf', () => {
 		expect(result.status).toBe(200);
 	});
 
+	it('rejects when origin only matches spoofed x-forwarded-host', async () => {
+		const req = createRequest({
+			headers: {
+				origin: 'https://evil.example.com',
+				'x-forwarded-host': 'evil.example.com',
+				host: 'app.example.com',
+			},
+		});
+		const mw = withCsrf(mockNext);
+		const res = await mw(req, createEvent());
+		expect(res.status).toBe(403);
+		const json = await res.json();
+		expect(json).toMatchObject({ success: false });
+	});
+
 	it('rejects unsafe methods', async () => {
 		for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
 			const req = createRequest({
@@ -97,6 +121,41 @@ describe('withCsrf', () => {
 			expect(res.status).toBe(403);
 			const json = await res.json();
 			expect(json).toMatchObject({ success: false });
+		}
+	});
+
+	it('rejects when host header is missing even for scheme-only origins', async () => {
+		const req = createRequest({
+			headers: { origin: 'file:///a' },
+		});
+		const mw = withCsrf(mockNext);
+		const res = await mw(req, createEvent());
+		expect(res.status).toBe(403);
+		const json = await res.json();
+		expect(json).toMatchObject({ success: false });
+	});
+
+	it('bypasses /api routes so createApiHandler owns API CSRF and CORS', async () => {
+		for (const pathname of ['/api', '/api/books']) {
+			const req = createRequest({
+				pathname,
+				headers: { 'sec-fetch-site': 'cross-site' },
+			});
+			const mw = withCsrf(mockNext);
+			const res = await mw(req, createEvent());
+			expect(res.status).toBe(200);
+		}
+	});
+
+	it('still enforces CSRF on non-API routes with an /api prefix', async () => {
+		for (const pathname of ['/api-docs', '/apis']) {
+			const req = createRequest({
+				pathname,
+				headers: { 'sec-fetch-site': 'cross-site' },
+			});
+			const mw = withCsrf(mockNext);
+			const res = await mw(req, createEvent());
+			expect(res.status).toBe(403);
 		}
 	});
 });

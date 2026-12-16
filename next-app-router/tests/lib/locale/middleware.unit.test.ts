@@ -70,4 +70,40 @@ describe('withLocale (middleware)', () => {
 		const res = await handler(req, mockEvent);
 		expect(res.headers.get('x-locale')).toBe('de');
 	});
+
+	it('bypasses locale redirects and cookies for /api routes', async () => {
+		const handler = withLocale(mockNext);
+		for (const pathname of ['/api', '/api/books']) {
+			const req = new NextRequest(`https://example.com${pathname}`, {
+				headers: {},
+			});
+			Object.defineProperty(req, 'cookies', {
+				value: {
+					get: (name: string) =>
+						name === 'locale' ? { value: 'de' } : undefined,
+				},
+			});
+			const res = await handler(req, mockEvent);
+			expect(res.status).toBe(200);
+			expect(res.headers.get('x-locale')).toBeNull();
+		}
+	});
+
+	it('does not skip non-API routes with an /api prefix', async () => {
+		const handler = withLocale(mockNext);
+		for (const pathname of ['/api-docs', '/apis']) {
+			const req = new NextRequest(`https://example.com${pathname}`, {
+				headers: {},
+			});
+			Object.defineProperty(req, 'cookies', {
+				value: {
+					get: (name: string) =>
+						name === 'locale' ? { value: 'de' } : undefined,
+				},
+			});
+			const res = await handler(req, mockEvent);
+			expect(res.status).toBe(302);
+			expect(res.headers.get('x-locale')).toBe('de');
+		}
+	});
 });

@@ -20,6 +20,13 @@ import type { ChainableMiddleware } from '@/types';
  */
 export function withLocale(next: ChainableMiddleware): ChainableMiddleware {
 	return async (request: NextRequest, event: NextFetchEvent) => {
+		if (
+			request.nextUrl.pathname === '/api' ||
+			request.nextUrl.pathname.startsWith('/api/')
+		) {
+			return next(request, event);
+		}
+
 		const cookieLocale = request.cookies.get(LOCALE_COOKIE_NAME)?.value;
 		const locale = request.nextUrl.searchParams.get(LOCALE_SEARCHPARAM_NAME);
 
