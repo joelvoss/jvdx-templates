@@ -11,7 +11,8 @@ import type { AppMessages } from "~/translations";
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Hook to get the translation function.
+ * Returns a memoized translation helper scoped to an optional namespace using
+ * the nearest `I18nProvider`.
  */
 export function useTranslations<
 	N extends NamespacePaths<AppMessages> | undefined = undefined,

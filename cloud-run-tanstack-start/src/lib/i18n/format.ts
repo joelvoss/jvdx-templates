@@ -3,10 +3,8 @@ import type { AbstractIntlMessages } from "~/lib/i18n/config";
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Retrieves a nested message from the given messages object based on the
- * provided path. The path is a dot-separated string that indicates the
- * hierarchy of keys to access the desired message. If the message is found, it
- * returns the message string; otherwise, it returns `undefined`.
+ * Looks up a dot-separated key path inside a nested message catalog, returning
+ * undefined if any segment is missing.
  */
 export function getNestedMessage(messages: AbstractIntlMessages, path: string) {
 	if (!messages || !path) return undefined;
@@ -16,11 +14,8 @@ export function getNestedMessage(messages: AbstractIntlMessages, path: string) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Finds the index of the closing brace in the given text starting from the
- * specified index. It accounts for nested braces by maintaining a balance
- * count. If a closing brace is found that matches the opening brace at the
- * start index, it returns the index of that closing brace. If no matching
- * closing brace is found, it returns -1.
+ * Finds the closing `}` that balances an opening brace before `startIndex`,
+ * accounting for nested braces and returning -1 if unbalanced.
  */
 export function findClosingBrace(text: string, startIndex: number): number {
 	let balance = 1;
@@ -37,59 +32,30 @@ export function findClosingBrace(text: string, startIndex: number): number {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Parses ICU options from the given text. It extracts key-value pairs where
- * the key is a string and the value can be either a nested ICU message
- * (enclosed in braces) or a simple string. The function returns an object
- * mapping keys to their corresponding values, which can be used for processing
- * pluralization and selection in ICU messages.
+ * Parses ICU plural/select option blocks (`key {message}`) into a key-to-body
+ * map, preserving nested braces inside each option body.
  */
 function parseICUOptions(text: string): Record<string, string> {
 	const options: Record<string, string> = {};
-
+	const keyRe = /\s*([^\s{}]+)\s*/y;
 	let i = 0;
-	const isWhitespace = (code: number) =>
-		code === 32 || code === 9 || code === 10 || code === 13 || code === 160;
 
 	while (i < text.length) {
-		let code = text.charCodeAt(i);
-		while (isWhitespace(code)) {
-			i++;
-			if (i >= text.length) break;
-			code = text.charCodeAt(i);
-		}
-		if (i >= text.length) break;
+		keyRe.lastIndex = i;
+		const match = keyRe.exec(text);
+		if (!match) break;
 
-		let start = i;
-		while (
-			i < text.length &&
-			code !== 123 &&
-			code !== 125 &&
-			!isWhitespace(code)
-		) {
+		const key = match[1];
+		i = keyRe.lastIndex;
+		if (text.charCodeAt(i) !== 123) {
 			i++;
-			if (i >= text.length) break;
-			code = text.charCodeAt(i);
+			continue;
 		}
 
-		const key = text.slice(start, i);
-
-		while (isWhitespace(code)) {
-			i++;
-			if (i >= text.length) break;
-			code = text.charCodeAt(i);
-		}
-
-		if (code === 123) {
-			const closeIndex = findClosingBrace(text, i + 1);
-			if (closeIndex !== -1) {
-				options[key] = text.slice(i + 1, closeIndex);
-				i = closeIndex + 1;
-			} else {
-				break;
-			}
-		} else {
-			i++;
-		}
+		const closeIndex = findClosingBrace(text, i + 1);
+		if (closeIndex === -1) break;
+		options[key] = text.slice(i + 1, closeIndex);
+		i = closeIndex + 1;
 	}
 
 	return options;
@@ -100,16 +66,15 @@ function parseICUOptions(text: string): Record<string, string> {
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 
 /**
- * Retrieves an `Intl.NumberFormat` instance for the given locale. It uses a
- * cache to store previously created instances to improve performance. If an
- * instance for the specified locale does not exist in the cache, it creates a
- * new one, stores it in the cache, and returns it.
+ * Returns a cached `Intl.NumberFormat` instance for the given locale.
  */
 function getNumberFormatter(locale: string) {
-	if (!numberFormatCache.has(locale)) {
-		numberFormatCache.set(locale, new Intl.NumberFormat(locale));
+	let formatter = numberFormatCache.get(locale);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(locale);
+		numberFormatCache.set(locale, formatter);
 	}
-	return numberFormatCache.get(locale)!;
+	return formatter;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -117,22 +82,19 @@ function getNumberFormatter(locale: string) {
 const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
 
 /**
- * Retrieves an `Intl.DateTimeFormat` instance for the given locale and options.
- * It uses a cache to store previously created instances to improve
- * performance. The cache key is a combination of the locale and the
- * stringified options. If an instance for the specified locale and options
- * does not exist in the cache, it creates a new one, stores it in the cache,
- * and returns it.
+ * Returns a cached `Intl.DateTimeFormat` instance keyed by locale and options.
  */
 function getDateTimeFormatter(
 	locale: string,
 	options?: Intl.DateTimeFormatOptions,
 ) {
 	const key = `${locale}-${JSON.stringify(options)}`;
-	if (!dateTimeFormatCache.has(key)) {
-		dateTimeFormatCache.set(key, new Intl.DateTimeFormat(locale, options));
+	let formatter = dateTimeFormatCache.get(key);
+	if (!formatter) {
+		formatter = new Intl.DateTimeFormat(locale, options);
+		dateTimeFormatCache.set(key, formatter);
 	}
-	return dateTimeFormatCache.get(key)!;
+	return formatter;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -166,11 +128,8 @@ function replacePluralHash(text: string, formattedNum: string): string {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Interface defining handlers for processing ICU messages. It includes a
- * method to handle individual values and a method to recursively process
- * nested ICU messages. The `handleValue` method is called for simple
- * placeholders, while the `recurse` method is used for processing nested
- * messages that may contain further ICU syntax.
+ * Callbacks supplied to `processICU` to convert plain placeholder values and
+ * recursively format nested ICU branches.
  */
 export interface ICUFormatHandlers<T> {
 	handleValue(value: unknown): T;
@@ -178,12 +137,8 @@ export interface ICUFormatHandlers<T> {
 }
 
 /**
- * Processes an ICU message string by parsing its content and applying the
- * appropriate formatting based on the provided values and locale. It handles
- * pluralization, selection, number formatting, and date/time formatting
- * according to the ICU message syntax. The function returns an array of
- * strings and formatted values that can be used to construct the final
- * formatted message.
+ * Evaluates ICU placeholders (`plural`, `selectordinal`, `select`, `number`,
+ * `date`, `time`, and simple interpolation) and returns the formatted segments.
  */
 export function processICU<T>(
 	message: string,
@@ -285,10 +240,7 @@ export function processICU<T>(
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Formats a message string containing ICU syntax by processing it with the
- * provided values and locale. It uses the `processICU` function to handle the
- * ICU formatting logic and returns the final formatted message as a string. If
- * the message is empty or not provided, it returns an empty string.
+ * Formats an ICU message string into plain text for the given locale.
  */
 export function formatMessage(
 	message: string,

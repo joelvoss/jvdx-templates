@@ -3,9 +3,8 @@ import * as v from "valibot";
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates FormData against a Valibot schema.
- * Trims string values and optionally removes empty fields before validation.
- * Throws an error with flattened issues if validation fails.
+ * Validates `FormData` against a Valibot schema after trimming string fields
+ * and optionally dropping empty values, throwing flattened issues on failure.
  */
 export function validateFormData<
 	const TSchema extends v.BaseSchema<unknown, unknown, v.BaseIssue<unknown>>,
@@ -19,6 +18,12 @@ export function validateFormData<
 	throw { issues: v.flatten<TSchema>(result.issues) };
 }
 
+////////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Normalizes a server mutation error into Valibot's flattened issues shape,
+ * preserving serialized validation issues or wrapping plain errors as root.
+ */
 export function toMutationError<
 	const TSchema extends v.BaseSchema<unknown, unknown, v.BaseIssue<unknown>>,
 >(_schema: TSchema, error: unknown): { issues: v.FlatErrors<TSchema> } {
@@ -30,8 +35,8 @@ export function toMutationError<
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Parses FormData into a plain object, trimming string values and optionally
- * removing empty fields. Only string values are included in the output object.
+ * Extracts trimmed string entries from `FormData`, omitting blank fields unless
+ * `keepEmpty` is true so update forms can explicitly clear optional fields.
  */
 function parseFormData(
 	fd: FormData,
@@ -49,8 +54,8 @@ function parseFormData(
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Attempts to parse an error message as JSON and flatten it using Valibot. If
- * parsing fails, returns null.
+ * Parses a JSON-encoded Valibot issue array from an error message and flattens
+ * it for form display, returning null for any non-Valibot error.
  */
 function parseSchemaIssues<
 	const TSchema extends v.BaseSchema<unknown, unknown, v.BaseIssue<unknown>>,
@@ -81,9 +86,7 @@ function parseSchemaIssues<
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Extracts a readable error message from an unknown error object. If the error
- * is an instance of Error, it returns the message property; otherwise, it
- * converts the error to a string.
+ * Returns a human-readable string message from an unknown thrown value.
  */
 function getErrorMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error);

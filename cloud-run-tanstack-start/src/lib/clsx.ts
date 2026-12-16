@@ -1,24 +1,3 @@
-/**
- * A utility for conditionally joining classNames together.
- * Inspired by the popular `clsx` library.
- */
-export function clsx(...args: ClassValue[]): string {
-	let str = "";
-	for (let i = 0; i < args.length; i++) {
-		const tmp = args[i];
-		if (!tmp) continue;
-
-		const x = toVal(tmp);
-		if (x.length === 0) continue;
-
-		if (str) str += " ";
-		str += x;
-	}
-	return str;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
 export type ClassValue =
 	| string
 	| number
@@ -30,39 +9,33 @@ export type ClassValue =
 type ClassArray = ClassValue[];
 type ClassObject = { [key: string]: unknown };
 
+////////////////////////////////////////////////////////////////////////////////
+
 /**
- * Converts a ClassValue to a string.
- * Handles strings, numbers, arrays, and objects.
+ * Joins strings, numbers, nested arrays, and truthy object keys into a
+ * space-delimited CSS class list.
+ */
+export function clsx(...args: ClassValue[]): string {
+	return args.map(toVal).filter(Boolean).join(" ");
+}
+
+////////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Converts a single class value entry into its normalized class string.
  */
 function toVal(input: ClassValue): string {
-	let str = "";
-
-	// NOTE(joel): Stringify numbers and strings
+	if (!input) return "";
 	if (typeof input === "string" || typeof input === "number") {
-		str += input;
-		return str;
+		return String(input);
 	}
-
-	// NOTE(joel): Handle arrays and objects (both of type 'object'). If 'input'
-	// is null, we skip it here and return an empty string later.
-	if (typeof input === "object" && input != null) {
-		if (Array.isArray(input)) {
-			for (let k = 0; k < input.length; k++) {
-				if (!input[k]) continue;
-				const y = toVal(input[k]);
-				if (y.length === 0) continue;
-				if (str) str += " ";
-				str += y;
-			}
-			return str;
+	if (Array.isArray(input)) return clsx(...input);
+	if (typeof input === "object") {
+		const keys = [];
+		for (const key in input) {
+			if (input[key]) keys.push(key);
 		}
-
-		for (const y in input) {
-			if (!input[y]) continue;
-			if (str) str += " ";
-			str += y;
-		}
+		return keys.join(" ");
 	}
-
-	return str;
+	return "";
 }

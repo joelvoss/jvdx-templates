@@ -6,12 +6,8 @@ import {
 import { getCookie, getRequest } from "@tanstack/react-start/server";
 import * as v from "valibot";
 
-import {
-	defaultLocale,
-	I18N_COOKIE_NAME,
-	I18N_WINDOW_KEY,
-	type Locale,
-} from "~/lib/i18n/config";
+import { localeCookieName, serializeCookie } from "~/lib/cookies";
+import { defaultLocale, I18N_WINDOW_KEY, type Locale } from "~/lib/i18n/config";
 import {
 	extractLocaleFromPath,
 	isValidLocale,
@@ -23,37 +19,34 @@ import { type AppMessages, messages } from "~/translations";
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Retrieves the current locale and whether it is the default locale. It uses
- * an isomorphic function to determine the locale on both the server and client
- * sides. On the server, it checks the request URL and cookies to determine the
- * locale, while on the client, it checks the window location and cookies. The
- * function returns an object containing the current locale and a boolean
- * indicating if it is the default locale.
+ * Resolves the active locale from a pathname, falling back to the locale
+ * cookie for non-localized paths such as `/api`.
+ */
+function resolveLocale(
+	pathname: string,
+	readFallbackLocale: () => string | null | undefined,
+) {
+	const locale = shouldIgnorePath(pathname)
+		? (readFallbackLocale() ?? defaultLocale)
+		: (extractLocaleFromPath(pathname) ?? defaultLocale);
+	return { locale, isDefault: locale === defaultLocale };
+}
+
+/**
+ * Returns the active locale and whether it is the default locale, reading the
+ * request URL/cookies on the server and `window.location`/`document.cookie` on
+ * the client.
  */
 export const getCurrentLocale = createIsomorphicFn()
 	.server(() => {
-		const request = getRequest();
-		const url = new URL(request.url);
-
-		let locale: string;
-		if (shouldIgnorePath(url.pathname)) {
-			locale = getCookie(I18N_COOKIE_NAME) ?? defaultLocale;
-		} else {
-			locale = extractLocaleFromPath(url.pathname) ?? defaultLocale;
-		}
-
-		return { locale, isDefault: locale === defaultLocale };
+		const url = new URL(getRequest().url);
+		return resolveLocale(url.pathname, () => getCookie(localeCookieName));
 	})
-	.client(() => {
-		let locale: string;
-		if (shouldIgnorePath(window.location.pathname)) {
-			locale = parseLocaleCookie(document.cookie) ?? defaultLocale;
-		} else {
-			locale = extractLocaleFromPath(window.location.pathname) ?? defaultLocale;
-		}
-
-		return { locale, isDefault: locale === defaultLocale };
-	});
+	.client(() =>
+		resolveLocale(window.location.pathname, () =>
+			parseLocaleCookie(document.cookie),
+		),
+	);
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -65,10 +58,8 @@ const GetMessagesSchema = v.object({
 });
 
 /**
- * Server function to retrieve the messages for a specific locale. It takes a
- * locale as input and returns the corresponding messages from the `messages`
- * object. If the requested locale does not exist in the `messages` object, it
- * falls back to the default locale messages.
+ * Server function that loads the translation catalog for a validated locale,
+ * falling back to the default locale if unavailable.
  */
 export const getMessagesFn = createServerFn({ method: "GET" })
 	.validator(GetMessagesSchema)
@@ -79,13 +70,8 @@ export const getMessagesFn = createServerFn({ method: "GET" })
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Isomorphic function to retrieve the current messages for the active locale.
- * It uses the `getMessagesFn` server function to fetch the messages based on
- * the current locale determined by the `getCurrentLocale` function. On the
- * client side, it also checks if the messages are already available in the
- * global window object (under the key defined by `I18N_WINDOW_KEY`) to avoid
- * unnecessary server calls. If the messages are not available in the window
- * object, it fetches them from the server using `getMessagesFn`.
+ * Returns the translation catalog for the given locale, reusing the inline
+ * hydration payload on `window` in the browser to avoid an extra round trip.
  */
 export const getCurrentMessages = createIsomorphicFn()
 	.server(async (locale) => {
@@ -102,12 +88,8 @@ export const getCurrentMessages = createIsomorphicFn()
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Middleware function to handle locale detection and redirection on the server
- * side. It checks the incoming request's URL and cookies to determine the
- * appropriate locale. If the URL contains a locale segment that is not the
- * default locale, it ensures that the locale is set in the cookies. If the URL
- * contains the default locale segment, it redirects to the URL without the
- * locale segment.
+ * Inspects an incoming server request to redirect non-canonical locale paths
+ * (such as `/en/...` or `/de/api/...`) and sync the locale cookie when needed.
  */
 export const i18nMiddleware = createServerOnlyFn((request: Request) => {
 	const url = new URL(request.url);
@@ -134,7 +116,9 @@ export const i18nMiddleware = createServerOnlyFn((request: Request) => {
 		const cookieLocale = parseLocaleCookie(request.headers.get("cookie"));
 		if (urlLocale !== cookieLocale) {
 			return {
-				setCookie: `${I18N_COOKIE_NAME}=${encodeURIComponent(urlLocale)}; Path=/; HttpOnly; SameSite=Lax`,
+				setCookie: serializeCookie(localeCookieName, urlLocale, {
+					httpOnly: true,
+				}),
 			};
 		}
 	}

@@ -48,18 +48,8 @@ export type ScopedMessageKeys<
 > = N extends string ? MessagePaths<ValueAtPath<T, N>> : MessagePaths<T>;
 
 /**
- * The `Translations` interface defines the shape of the translation function
- * returned by the `translations` factory function. It includes:
- * - A callable signature that takes a translation key and optional values,
- *   returning a formatted string.
- * - A `rich` method for handling rich text translations, which can return a
- *   ReactNode or an array of strings and ReactNodes.
- * - A `markup` method for handling translations that include markup, returning
- *   a string.
- * - A `raw` method for retrieving the raw translation value without any
- *   formatting.
- * This interface allows for flexible translation handling, supporting both
- * simple string replacements and more complex rich text scenarios.
+ * Callable translation helper supporting plain text, React rich text (`rich`),
+ * string markup (`markup`), and unformatted catalog access (`raw`).
  */
 export interface Translations<K extends string = string> {
 	(key: K, values?: TranslationValues): string;
@@ -69,12 +59,8 @@ export interface Translations<K extends string = string> {
 }
 
 /**
- * The `translations` function is a factory that creates a translation function
- * based on the provided messages, locale, and optional namespace. It returns a
- * function that can be used to retrieve translated strings, as well as handle
- * rich text and markup translations. The returned function includes methods
- * for different translation scenarios, allowing for flexible and efficient
- * internationalization in React applications.
+ * Builds a locale-aware translation function scoped to an optional message
+ * namespace, falling back to the qualified key path when a message is missing.
  */
 export function translations<
 	M extends AbstractIntlMessages = AbstractIntlMessages,
@@ -88,39 +74,36 @@ export function translations<
 	const namespaceMessages = namespace
 		? getNestedMessage(messages, namespace)
 		: messages;
+	const prefix = namespace ? `${namespace}.` : "";
 
+	// Looks up and formats a plain-text translation message.
 	const tFn = ((key: string, values?: TranslationValues) => {
 		const message = getNestedMessage(namespaceMessages, key);
 		if (typeof message !== "string") {
-			if (message === undefined) {
-				return `${namespace ? namespace + "." : ""}${key}`;
-			}
-			return String(message);
+			return message === undefined ? `${prefix}${key}` : String(message);
 		}
 		return formatMessage(message, values || {}, locale);
 	}) as Translations;
 
-	tFn.rich = (key: string, values?: RichTranslationValues) => {
+	// Formats a rich message, falling back to its qualified key when missing.
+	const formatRich = (key: string, values?: Record<string, unknown>) => {
 		const message = getNestedMessage(namespaceMessages, key);
-		if (typeof message !== "string") {
-			return `${namespace ? namespace + "." : ""}${key}`;
-		}
+		if (typeof message !== "string") return `${prefix}${key}`;
 		return formatRichMessage(message, values || {}, locale);
 	};
 
+	// Looks up and formats a message with React tag renderers.
+	tFn.rich = (key: string, values?: RichTranslationValues) =>
+		formatRich(key, values);
+
+	// Looks up and formats a message into a flat markup string.
 	tFn.markup = (key: string, values?: MarkupTranslationValues) => {
-		const message = getNestedMessage(namespaceMessages, key);
-		if (typeof message !== "string") {
-			return `${namespace ? namespace + "." : ""}${key}`;
-		}
-		const result = formatRichMessage(message, values || {}, locale);
-		if (Array.isArray(result)) return result.join("");
-		return String(result);
+		const result = formatRich(key, values);
+		return Array.isArray(result) ? result.join("") : String(result);
 	};
 
-	tFn.raw = (key: string) => {
-		return getNestedMessage(namespaceMessages, key);
-	};
+	// Returns the raw catalog entry without interpolation or formatting.
+	tFn.raw = (key: string) => getNestedMessage(namespaceMessages, key);
 
 	return tFn;
 }

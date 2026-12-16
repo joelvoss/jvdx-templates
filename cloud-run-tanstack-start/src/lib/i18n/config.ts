@@ -9,4 +9,3 @@ export type AbstractIntlMessages = {
 ////////////////////////////////////////////////////////////////////////////////
 
 export const I18N_WINDOW_KEY = `$__app_i18n`;
-export const I18N_COOKIE_NAME = "__app_locale";

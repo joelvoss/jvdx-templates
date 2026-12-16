@@ -5,10 +5,16 @@ import * as v from "valibot";
 
 import { recordMutation, recordRead } from "./auth-execution-state";
 
+/**
+ * Test GET server function that records reads in shared fixture state.
+ */
 export const readFixture = createServerFn({ method: "GET" }).handler(() =>
 	Response.json(recordRead()),
 );
 
+/**
+ * Test POST server function validating form input and recording mutations.
+ */
 export const mutationFixture = createServerFn({ method: "POST" })
 	.validator(
 		v.pipe(

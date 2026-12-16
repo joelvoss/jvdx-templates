@@ -69,23 +69,16 @@ export const DeleteBookSchema = v.object({
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates whether a given string is a valid ISBN-10 or ISBN-13. The function
- * first normalizes the input by removing hyphens and spaces, and converting it
- * to uppercase. It then checks if the cleaned string matches the pattern for
- * either ISBN-10 (9 digits followed by a digit or 'X') or ISBN-13 (13 digits).
- * The function returns true if the input is a valid ISBN, and false otherwise.
+ * Checks whether an input matches a normalized ISBN-10 or ISBN-13 pattern.
  */
 function isValidISBN(isbn: string): boolean {
-	const cleaned = normalizeISBN(isbn);
-	return /^(\d{9}[\dX]|\d{13})$/.test(cleaned);
+	return /^(\d{9}[\dX]|\d{13})$/.test(normalizeISBN(isbn));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates whether a given description is valid. A valid description is
- * either an empty string or a string that is at least 10 characters long. The
- * function returns true if the description is valid, and false otherwise.
+ * Accepts either an empty description or one with at least 10 characters.
  */
 function isValidDescription(description: string) {
 	return description === "" || description.length >= 10;
@@ -94,10 +87,7 @@ function isValidDescription(description: string) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates whether a given URL is a valid cover image URL. A valid cover
- * image URL is either an empty string or a string that can be successfully
- * parsed as a URL. The function returns true if the URL is valid, and false
- * otherwise.
+ * Accepts either an empty string or a syntactically valid URL.
  */
 function isValidCoverImageUrl(url: string) {
 	if (url === "") return true;
@@ -113,26 +103,19 @@ function isValidCoverImageUrl(url: string) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Validates whether a given year is a valid published year. A valid published
- * year is a finite integer that is between 1000 and the current year. The
- * function returns true if the year is valid, and false otherwise.
+ * Checks that a published year is an integer from 1000 up to this year.
  */
 function isValidPublishedYear(year: number) {
 	return (
-		Number.isFinite(year) &&
-		Number.isInteger(year) &&
-		year >= 1000 &&
-		year <= new Date().getFullYear()
+		Number.isInteger(year) && year >= 1000 && year <= new Date().getFullYear()
 	);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Normalizes an ISBN string by removing hyphens and spaces, and converting it
- * to uppercase. This function is used to standardize ISBN inputs before
- * validation or storage, ensuring that different formats of the same ISBN are
- * treated as equivalent.
+ * Strips hyphens and whitespace and uppercases an ISBN so formatting variants
+ * map to the same canonical key.
  */
 export function normalizeISBN(isbn: string) {
 	return isbn.replace(/[-\s]/g, "").toUpperCase();

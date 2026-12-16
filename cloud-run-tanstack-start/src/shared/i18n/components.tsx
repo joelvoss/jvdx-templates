@@ -18,10 +18,8 @@ export const I18nContext = createContext<IntlContextValue | null>(null);
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * This component should be used at the root of your application to provide the
- * internationalization context to all child components. It accepts the locale,
- * messages, and an optional time zone as props and makes them available to the
- * rest of the application through the I18nContext.
+ * Provides the active locale, translation catalog, and optional time zone to
+ * descendant components via `I18nContext`.
  */
 export function I18nProvider({
 	children,
@@ -44,10 +42,8 @@ export function I18nProvider({
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * This component should be used inside the <head> of your HTML document to
- * inject the internationalization messages into the global window object. This
- * allows the client-side code to access the messages without making an
- * additional request to the server.
+ * Serializes the active translation catalog into an inline script tag so the
+ * client hydrates without making an extra request for messages.
  */
 export function I18nScript() {
 	const context = useContext(I18nContext);
@@ -64,6 +60,10 @@ export function I18nScript() {
 
 ////////////////////////////////////////////////////////////////////////////////
 
+/**
+ * JSON-encodes translation messages and escapes HTML- and line-breaking
+ * characters so the output is safe inside an inline `<script>` tag.
+ */
 export function serializeMessagesForScript(messages: AbstractIntlMessages) {
 	return JSON.stringify(messages)
 		.replace(/</g, "\\u003c")
