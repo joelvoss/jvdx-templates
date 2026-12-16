@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 
 set -e
 PATH=./node_modules/.bin:$PATH
@@ -6,99 +6,114 @@ PATH=./node_modules/.bin:$PATH
 # //////////////////////////////////////////////////////////////////////////////
 # START tasks
 
+# Build and run the job locally in dev, prod, or a Docker container.
 start() {
-  setup_env "$1"
+  setup_env "$@"
 
-  if [ "$1" = "prod" ] || [ "$1" = "dev" ]; then
-    export NODE_ENV=production
-    build
-    node dist/index.js
+  case "$1" in
+    prod) export NODE_ENV=production ;;
+    dev) export NODE_ENV=development ;;
+    docker)
+      docker build --tag "${NAME}" .
+      docker run --rm \
+        -v "${HOME}/.config/gcloud/application_default_credentials.json:/gcp/creds.json:ro" \
+        -e "GOOGLE_APPLICATION_CREDENTIALS=/gcp/creds.json" \
+        "${NAME}"
+      return
+      ;;
+  esac
 
-  elif [ "$1" = "docker" ]; then
-    docker build --tag "${IMAGE_TAG}" .
-    docker run --rm \
-      -v "${HOME}/.config/gcloud/application_default_credentials.json:/gcp/creds.json:ro" \
-      -e GOOGLE_APPLICATION_CREDENTIALS="/gcp/creds.json" \
-      "${IMAGE_TAG}"
-
-  else
-    echo "Unknown environment specified. Possible values: <prod|dev|docker>"
-    exit 1
-  fi
+  build
+  node dist/index.js
 }
 
-
+# Bundle the job and production dependency manifests into dist/.
 build() {
   echo "Building..."
-
-  DIST_DIR=dist
-
-  rm -rf "${DIST_DIR}"
+  rm -rf dist
   vite build
-
-  echo "Generating package.json and lockfile for production..."
-  jq 'pick(.name, .version, .type, .dependencies)' package.json > "${DIST_DIR}/package.json"
-  (cd "${DIST_DIR}" && npm i --package-lock-only --ignore-scripts=true --omit=dev)
 }
 
+# Format source and test files in place with oxfmt.
 format() {
   echo "Running oxfmt..."
-
-  oxfmt --write ./src ./tests $*
+  oxfmt --write ./src ./tests "$@"
 }
 
+# Lint source and test files with oxlint.
 lint() {
   echo "Running oxlint..."
-  # NOTE: Use --fix to auto-fix linting errors
-  oxlint ./src ./tests $*
+  oxlint ./src ./tests "$@"
 }
 
+# Verify TypeScript types without emitting files.
 typecheck() {
   echo "Running tsc..."
   tsc --noEmit
 }
 
+# Run Vitest once, or in watch mode when passed -w or --watch.
 test() {
   if [ "$1" = "-w" ] || [ "$1" = "--watch" ]; then
-    echo "Running vitest in watch mode..."
-    vitest
-    return
+    echo "Running vitest (watch mode)..."
+    shift
+    vitest "$@"
   else
     echo "Running vitest..."
-    vitest run
+    vitest run "$@"
   fi
 }
 
+# Run typechecking, linting, and unit tests in sequence.
 validate() {
   typecheck
   lint
   test
 }
 
+# Remove installed dependencies and build artifacts.
+clean() {
+  echo "Cleaning build artifacts and dependencies..."
+  rm -rf node_modules dist
+}
+
+# Build and push the amd64 container image, then deploy the Cloud Run Job.
 deploy() {
   setup_env "$@"
 
-  build
-
   echo "Building Docker container..."
-  docker build --platform linux/amd64 --tag "${IMAGE_TAG}" .
-  gcloud --quiet auth configure-docker "${ARTIFACT_REPO}"
+  docker build \
+    --platform linux/amd64 \
+    --provenance=false \
+    --tag "${IMAGE_TAG}" \
+    --tag "${IMAGE_TAG%:*}:latest" \
+    .
+  gcloud --quiet auth configure-docker "${ARTIFACT_REPO_HOST}"
   docker push "${IMAGE_TAG}"
+  docker push "${IMAGE_TAG%:*}:latest"
 
   echo "Deploying to Cloud Run Job..."
-  gcloud --quiet run jobs deploy "${NAME}" \
-    --project "${GOOGLE_CLOUD_PROJECT}" \
-    --region "${REGION}" \
-    --image "${IMAGE_TAG}" \
-    --service-account "${SERVICE_ACCOUNT}" \
-    --tasks "1" \
-    --parallelism "1" \
-    --max-retries "3" \
-    --task-timeout "10m" \
-    --cpu "1" \
+  local deploy_args=(
+    run jobs deploy "${NAME}"
+    --project "${GOOGLE_CLOUD_PROJECT}"
+    --region "${REGION}"
+    --image "${IMAGE_TAG}"
+    --service-account "${SERVICE_ACCOUNT}"
+    --tasks "1"
+    --parallelism "1"
+    --max-retries "3"
+    --task-timeout "10m"
+    --cpu "1"
     --memory "512Mi"
+    --update-env-vars "NODE_ENV=production,GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}"
+    --quiet
+  )
+
+  # shellcheck disable=SC2086
+  gcloud "${deploy_args[@]}" ${DEPLOY_FLAGS}
 }
 
+# Trigger the deployed Cloud Run Job and wait for completion.
 execute() {
   setup_env "$@"
 
@@ -109,43 +124,70 @@ execute() {
     --wait
 }
 
+# Export package metadata, GCP settings, and image tags for the given env.
 setup_env() {
-  export NAME=$(jq -r ".name" package.json)
-  export VERSION=$(jq -r ".version" package.json | tr "." "-")
+  NAME=$(jq -r ".name" package.json)
+  VERSION=$(jq -r ".version" package.json)
+  export NAME VERSION
+  export REGION="europe-west3"
 
-  if [ "$1" = "prod" ]; then
-    export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
-    export REGION="europe-west3"
-    export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
-  elif [ "$1" = "dev" ] || [ "$1" = "docker" ]; then
-    export GOOGLE_CLOUD_PROJECT="jvoss-base-prod"
-    export REGION="europe-west3"
-    export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
-  else
-    echo "Unknown environment specified. Possible values: <prod|dev|docker>"
-    exit 1
-  fi
+  case "$1" in
+    prod | dev | docker)
+      export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
+      export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
+      export DEPLOY_FLAGS=""
+      ;;
+    *)
+      echo "Unknown environment specified. Possible values: <prod|dev|docker>"
+      exit 1
+      ;;
+  esac
 
-  export ARTIFACT_REPO="${REGION}-docker.pkg.dev"
-  export IMAGE_TAG="${ARTIFACT_REPO}/${GOOGLE_CLOUD_PROJECT}/docker/${NAME}:${VERSION}"
+  export ARTIFACT_REPO_HOST="${REGION}-docker.pkg.dev"
+  export ARTIFACT_REGISTRY_REPOSITORY="docker"
+  export IMAGE_TAG="${ARTIFACT_REPO_HOST}/${GOOGLE_CLOUD_PROJECT}/${ARTIFACT_REGISTRY_REPOSITORY}/${NAME}:${VERSION}"
 }
 
+# Print available Taskfile commands and usage examples.
 help() {
-  echo "Usage: $0 <command>"
-  echo
-  echo "Commands:"
-  echo "  start <env>       Build and start the Cloud Run job locally. Possible values for <env>: <prod|dev|docker>"
-  echo "  build             Build the project for production"
-  echo "  format            Format the code using oxfmt"
-  echo "  lint              Lint the code using oxlint"
-  echo "  typecheck         Type check the code using tsc"
-  echo "  test [-w|--watch] Run tests using vitest. Use -w or --watch to run in watch mode"
-  echo "  validate          Run typecheck, lint, and tests"
-  echo "  deploy <env>      Build and deploy the Cloud Run job to Google Cloud. Possible values for <env>: <prod|dev>"
-  echo "  execute <env>     Execute the Cloud Run job on Google Cloud. Possible values for <env>: <prod|dev>"
-  echo "  setup_env <env>   Set up environment variables for the specified environment. Possible values for <env>: <prod|dev>"
-  echo "  help              Show this help message"
-  echo
+  local job_name
+  job_name=$(jq -r ".name" package.json)
+
+  cat <<EOF
+Usage: $0 <command> [options]
+
+Build and operate the ${job_name} job.
+
+Commands:
+  start <env>       Build and run locally: dev, prod, or docker
+  build             Build the production bundle
+  format            Format source and test files with oxfmt
+  typecheck         Run the TypeScript compiler without emitting files
+  lint              Run oxlint against source and test files
+  test [options]    Run tests with Vitest
+  validate          Run typecheck, lint, and tests
+  clean             Clean temporary files and build artifacts
+  deploy <env>      Build, push image, and deploy to Cloud Run Jobs
+  execute <env>     Execute the deployed Cloud Run Job on Google Cloud
+  setup_env <env>   Set up environment variables for <prod|dev|docker>
+  help              Show this help message
+
+Test options:
+  -w, --watch       Run Vitest in watch mode
+
+Examples:
+  $0 start dev
+  $0 build
+  $0 validate
+  $0 test --watch
+  $0 deploy prod
+  $0 execute prod
+EOF
+}
+
+# Alias for help.
+usage() {
+  help "$@"
 }
 
 # END tasks
