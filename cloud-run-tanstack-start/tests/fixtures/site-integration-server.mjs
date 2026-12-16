@@ -4,16 +4,19 @@ import path from "node:path";
 
 import { createServer } from "vite";
 
-import { createExpressApp } from "../../src/express-server.ts";
-
-const REAL_FIRESTORE_PATH = path.resolve("./src/lib/firestore.ts");
+const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
+const REAL_FIRESTORE_PATH = path.resolve(ROOT_DIR, "src/lib/firestore.ts");
 const FAKE_FIRESTORE_PATH = path.resolve(
-	"./tests/fixtures/in-memory-firestore.ts",
+	ROOT_DIR,
+	"tests/fixtures/in-memory-firestore.ts",
 );
 
 const fakeFirestorePlugin = {
 	name: "test-in-memory-firestore",
 	enforce: "pre",
+	/**
+	 * Redirects imports of `~/lib/firestore` to the in-memory test double.
+	 */
 	resolveId(source) {
 		if (
 			source === "~/lib/firestore" ||
@@ -27,41 +30,52 @@ const fakeFirestorePlugin = {
 };
 
 const vite = await createServer({
+	root: ROOT_DIR,
 	server: { middlewareMode: true, hmr: false },
 	plugins: [fakeFirestorePlugin],
 });
 
-const firestoreFixture = await vite.ssrLoadModule(
-	"./tests/fixtures/in-memory-firestore.ts",
-);
+let server;
+try {
+	const firestoreFixture = await vite.ssrLoadModule(FAKE_FIRESTORE_PATH);
+	const { createExpressApp } = await vite.ssrLoadModule(
+		path.resolve(ROOT_DIR, "src/express-server.ts"),
+	);
 
-const app = await createExpressApp({ development: true, viteServer: vite });
+	const app = await createExpressApp({ development: true, viteServer: vite });
 
-const server = app.listen(0, "127.0.0.1", () => {
-	const address = server.address();
-	process.send({
-		type: "ready",
-		baseURL: `http://127.0.0.1:${address.port}`,
+	process.on(
+		"message",
+		({ id, action, books, operation, message, persistent }) => {
+			if (action === "reset") {
+				firestoreFixture.resetFirestore(books ?? []);
+			} else if (action === "failNext") {
+				firestoreFixture.failNextFirestoreOperation(
+					operation,
+					message,
+					Boolean(persistent),
+				);
+			}
+			process.send({ id, books: firestoreFixture.snapshotBooks() });
+		},
+	);
+
+	server = app.listen(0, "127.0.0.1", () => {
+		const address = server.address();
+		process.send({
+			type: "ready",
+			baseURL: `http://127.0.0.1:${address.port}`,
+		});
 	});
-});
-
-process.on(
-	"message",
-	({ id, action, books, operation, message, persistent }) => {
-		if (action === "reset") {
-			firestoreFixture.resetFirestore(books ?? []);
-		} else if (action === "failNext") {
-			firestoreFixture.failNextFirestoreOperation(
-				operation,
-				message,
-				Boolean(persistent),
-			);
-		}
-		process.send({ id, books: firestoreFixture.snapshotBooks() });
-	},
-);
+} catch (error) {
+	await vite.close();
+	throw error;
+}
 
 let shuttingDown = false;
+/**
+ * Closes the HTTP and Vite servers cleanly when the parent disconnects.
+ */
 async function shutdown() {
 	if (shuttingDown) return;
 	shuttingDown = true;

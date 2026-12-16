@@ -1,5 +1,3 @@
-import { spawn, type ChildProcess } from "node:child_process";
-
 import { request, type APIRequestContext } from "playwright";
 import {
 	afterAll,
@@ -10,6 +8,8 @@ import {
 	expect,
 	it,
 } from "vitest";
+
+import { spawnIpcServer } from "../fixtures/process-helpers";
 
 type ExecutionState = {
 	readCalls: number;
@@ -23,31 +23,24 @@ type ServerInfo = {
 	mutationURL: string;
 };
 
-const TIMEOUT_MS = 30000;
+const TIMEOUT_MS = 30_000;
 const contexts: APIRequestContext[] = [];
-let server: ChildProcess;
+let server: Awaited<ReturnType<typeof spawnIpcServer<ServerInfo>>>;
 let info: ServerInfo;
-let logs = "";
-let messageId = 0;
 
+/**
+ * Reads or resets the fixture server's execution counters over IPC.
+ */
 async function executionState(action: "reset" | "snapshot" = "snapshot") {
-	const id = ++messageId;
-	return new Promise<ExecutionState>((resolve, reject) => {
-		const timeout = setTimeout(() => {
-			server.off("message", onMessage);
-			reject(new Error(`Timed out reading fixture execution state\n${logs}`));
-		}, 5000);
-		function onMessage(message: { id?: number; state: ExecutionState }) {
-			if (message.id !== id) return;
-			clearTimeout(timeout);
-			server.off("message", onMessage);
-			resolve(message.state);
-		}
-		server.on("message", onMessage);
-		server.send({ id, action });
+	const reply = await server.request<{ id?: number; state: ExecutionState }>({
+		action,
 	});
+	return reply.state;
 }
 
+/**
+ * Creates a Playwright API context tracked for cleanup after each test.
+ */
 async function apiContext(
 	storageState?: Awaited<ReturnType<APIRequestContext["storageState"]>>,
 ) {
@@ -55,12 +48,15 @@ async function apiContext(
 		baseURL: info.baseURL,
 		storageState,
 		maxRedirects: 0,
-		timeout: 10000,
+		timeout: 10_000,
 	});
 	contexts.push(api);
 	return api;
 }
 
+/**
+ * Bootstraps an anonymous session and returns its context and CSRF token.
+ */
 async function session() {
 	const api = await apiContext();
 	const response = await api.get("/");
@@ -75,39 +71,16 @@ async function session() {
 
 describe("generated server-function HTTP auth", () => {
 	beforeAll(async () => {
-		server = spawn("node", ["./tests/fixtures/auth-http-server.mjs"], {
-			cwd: process.cwd(),
-			env: {
-				...process.env,
+		server = await spawnIpcServer<ServerInfo>(
+			"./tests/fixtures/auth-http-server.mjs",
+			{
 				NODE_ENV: "development",
 				SESSION_SECRET: "http-test-session-secret-at-least-32-characters",
 				K_SERVICE: "",
 			},
-			stdio: ["ignore", "pipe", "pipe", "ipc"],
-		});
-		server.stdout?.on("data", (chunk) => {
-			logs += String(chunk);
-		});
-		server.stderr?.on("data", (chunk) => {
-			logs += String(chunk);
-		});
-		info = await new Promise<ServerInfo>((resolve, reject) => {
-			const timeout = setTimeout(() => {
-				reject(new Error(`Auth HTTP server did not start\n${logs}`));
-			}, TIMEOUT_MS - 1000);
-			server.once("error", (error) => {
-				clearTimeout(timeout);
-				reject(error);
-			});
-			server.once("exit", (code) => {
-				clearTimeout(timeout);
-				reject(new Error(`Auth HTTP server exited (${code})\n${logs}`));
-			});
-			server.once("message", (message: ServerInfo) => {
-				clearTimeout(timeout);
-				resolve(message);
-			});
-		});
+			TIMEOUT_MS - 1_000,
+		);
+		info = server.ready;
 		expect(info.type).toBe("ready");
 		expect(info.readURL).not.toBe(info.mutationURL);
 		expect(new URL(info.mutationURL, info.baseURL).pathname).not.toBe(
@@ -116,17 +89,8 @@ describe("generated server-function HTTP auth", () => {
 	}, TIMEOUT_MS);
 
 	afterAll(async () => {
-		if (!server || server.exitCode !== null || server.signalCode !== null)
-			return;
-		await new Promise<void>((resolve) => {
-			const timeout = setTimeout(() => server.kill("SIGKILL"), 6000);
-			server.once("exit", () => {
-				clearTimeout(timeout);
-				resolve();
-			});
-			server.kill("SIGTERM");
-		});
-	}, 10000);
+		await server?.stop();
+	}, 10_000);
 
 	beforeEach(async () => {
 		await executionState("reset");

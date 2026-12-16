@@ -6,6 +6,7 @@ PATH=./node_modules/.bin:$PATH
 # //////////////////////////////////////////////////////////////////////////////
 # START tasks
 
+# Starts the local development server or builds and runs the Docker container.
 start() {
 	if [ ! -d "node_modules" ]; then
 		echo "Installing dependencies..."
@@ -16,20 +17,34 @@ start() {
 		echo "Starting development server..."
 		setup_env dev
 		export NODE_ENV="development"
-		node ./src/express-server.ts
+		exec node --input-type=module -e '
+			import { createServer } from "vite";
+			const vite = await createServer({ server: { middlewareMode: true } });
+			try {
+				const { startServer } = await vite.ssrLoadModule("./src/express-server");
+				await startServer({ development: true, viteServer: vite });
+			} catch (error) {
+				await vite.close();
+				throw error;
+			}
+		'
 
 	elif [ "$1" = "docker" ]; then
 		echo "Starting production server (inside docker)..."
 		setup_env dev
 		build
 		LOCAL_TAG=$(jq -r ".name" package.json)
-		LOCAL_SESSION_SECRET="${SESSION_SECRET:-dev-only-session-secret-change-me-1234567890}"
+		LOCAL_ALLOW_DEFAULT_SESSION_SECRET="${ALLOW_DEFAULT_SESSION_SECRET:-}"
+		if [ -z "${SESSION_SECRET}" ]; then
+			LOCAL_ALLOW_DEFAULT_SESSION_SECRET="true"
+		fi
 		docker build --tag "${LOCAL_TAG}" .
 		docker run -it --rm \
 			-v "${HOME}/.config/gcloud/application_default_credentials.json:/gcp/creds.json:ro" \
 			-e GOOGLE_APPLICATION_CREDENTIALS="/gcp/creds.json" \
 			-e GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT}" \
-			-e SESSION_SECRET="${LOCAL_SESSION_SECRET}" \
+			-e SESSION_SECRET="${SESSION_SECRET:-}" \
+			-e ALLOW_DEFAULT_SESSION_SECRET="${LOCAL_ALLOW_DEFAULT_SESSION_SECRET}" \
 			-p 3000:3000 \
 			"${LOCAL_TAG}"
 
@@ -40,52 +55,52 @@ start() {
 	fi
 }
 
+# Builds the production client, SSR, and Express server bundles into dist/.
 build() {
 	echo "Building for production..."
 
 	rm -rf dist
 
-	vite build
+	NODE_ENV=production vite build
 }
 
+# Formats source and test files in place with oxfmt.
 format() {
 	echo "Running oxfmt..."
 	oxfmt --write ./src ./tests "$@"
 }
 
+# Lints source and test files with oxlint.
 lint() {
 	echo "Running oxlint..."
 	oxlint ./src ./tests "$@"
 }
 
+# Runs the TypeScript compiler in type-checking mode without emitting files.
 typecheck() {
 	echo "Running tsc..."
 	tsc --noEmit
 }
 
+# Runs unit, integration, or all Vitest suites in run or watch mode.
 test() {
 	MODE="run"
+	PROJECT=""
 	case "$1" in
-	unit)
+	unit | integration)
+		PROJECT="$1"
 		shift
-		if [ "$1" = "-w" ] || [ "$1" = "--watch" ]; then
-			MODE="watch"
-			shift
-		fi
-		set -- --project unit-node --project unit-browser "$@"
 		;;
-	integration)
-		shift
-		if [ "$1" = "-w" ] || [ "$1" = "--watch" ]; then
-			MODE="watch"
-			shift
-		fi
-		set -- --project integration "$@"
-		;;
-	-w | --watch)
+	esac
+
+	if [ "$1" = "-w" ] || [ "$1" = "--watch" ]; then
 		MODE="watch"
 		shift
-		;;
+	fi
+
+	case "${PROJECT}" in
+	unit) set -- --project unit-node --project unit-browser "$@" ;;
+	integration) set -- --project integration "$@" ;;
 	esac
 
 	if [ "${MODE}" = "watch" ]; then
@@ -97,16 +112,19 @@ test() {
 	fi
 }
 
+# Runs typecheck, lint, and the full test suite.
 validate() {
 	typecheck
 	lint
 	test
 }
 
+# Removes installed dependencies and build artifacts.
 clean() {
 	rm -rf node_modules dist
 }
 
+# Builds, pushes, and deploys the container image to Google Cloud Run.
 deploy() {
 	setup_env "$@"
 
@@ -124,14 +142,16 @@ deploy() {
 		--region "${REGION}" \
 		--image "${IMAGE_TAG}" \
 		--service-account "${SERVICE_ACCOUNT}" \
+		--port "3000" \
 		--max-instances "10" \
 		--concurrency "80" \
 		--cpu "1" \
 		--memory "512Mi" \
-		--set-env-vars "GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}" \
+		--update-env-vars "GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}" \
 		${DEPLOY_FLAGS}
 }
 
+# Exports GCP deployment and image variables for the requested environment.
 setup_env() {
 	export NAME=$(jq -r ".name" package.json)
 	export VERSION=$(jq -r ".version" package.json | tr "." "-")
@@ -140,19 +160,16 @@ setup_env() {
 		export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
 		export REGION="europe-west3"
 		export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
-		export DEPLOY_FLAGS="--allow-unauthenticated"
-	elif [ "$1" = "staging" ]; then
+		# e.g. "--allow-unauthenticated"
+		export DEPLOY_FLAGS=""
+	elif [ "$1" = "dev" ] || [ "$1" = "docker" ]; then
 		export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
 		export REGION="europe-west3"
 		export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
-		export DEPLOY_FLAGS="--allow-unauthenticated"
-	elif [ "$1" = "dev" ]; then
-		export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
-		export REGION="europe-west3"
-		export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
-		export DEPLOY_FLAGS="--allow-unauthenticated"
+		# e.g. "--allow-unauthenticated"
+		export DEPLOY_FLAGS=""
 	else
-		echo "Unknown environment specified. Possible values: <prod|staging|dev>"
+		echo "Unknown environment specified. Possible values: <prod|dev|docker>"
 		exit 1
 	fi
 
@@ -160,6 +177,7 @@ setup_env() {
 	export IMAGE_TAG="${ARTIFACT_REPO}/${GOOGLE_CLOUD_PROJECT}/docker/${NAME}:${VERSION}"
 }
 
+# Prints available Taskfile commands and usage information.
 help() {
 	echo "Usage: $0 <command>"
 	echo
@@ -174,8 +192,9 @@ help() {
 	echo "                     Run tests"
 	echo "  validate           Validate code (typecheck + lint + test)"
 	echo "  clean              Clean temporary files/directories"
-	echo "  deploy             Deploy to Cloud Run"
-	echo "  setup_env          Setup environment variables for deployment"
+	echo "  deploy <dev|prod>  Deploy to Cloud Run"
+	echo "  setup_env <prod|dev|docker>"
+	echo "                     Setup environment variables for deployment"
 	echo "  help               Show help"
 	echo
 }

@@ -12,7 +12,8 @@ import packageJson from "./package.json" with { type: "json" };
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Vite configuration file.
+ * Configures Vite, TanStack Start, React Compiler, Tailwind CSS, and the
+ * production Express server bundle.
  */
 export default defineConfig({
 	resolve: {
@@ -37,16 +38,14 @@ export default defineConfig({
 		tanstackStart({
 			srcDirectory: "src",
 			serverFns: {
-				// NOTE: CSRF is handled by `requestMutationGuard` in `src/start.ts`,
-				// which validates the request origin and a session-bound CSRF token
-				// (see `src/lib/auth.ts`). Disable the built-in warning accordingly.
+				// CSRF is handled by `requestMutationGuard` in `src/start.ts`, which
+				// validates the request origin and a session-bound CSRF token.
 				disableCsrfMiddlewareWarning: true,
 			},
 		}),
-		// NOTE: React's vite plugin must come after Tanstack Start's vite plugin.
+		// React's Vite plugin must run after TanStack Start's Vite plugin.
 		react({ compiler: true }),
-		// NOTE: Replaces unused locale data imports in React Aria packages with 
-		// empty modules. Must run as "pre" so it intercepts before Vite's resolver.
+		// Drop unused React Aria locale bundles before Vite resolves them.
 		optimizeLocalesPlugin(["en-US", "de-DE"]),
 		productionBundlePlugin(),
 	],
@@ -59,19 +58,24 @@ const REACT_ARIA_PATH_RE =
 const LOCALE_RE = /[a-z]{2}-[A-Z]{2}/;
 
 /**
- * Replaces locale data imports for unused locales in all React Aria packages
- * with empty modules, reducing bundle size. This is a fixed version of the
- * official `@react-aria/optimize-locales-plugin` which fails to intercept
- * imports that travel through the unscoped `react-aria` re-export package.
+ * Replaces unused React Aria locale imports with an empty virtual module to
+ * shrink client bundles. Unlike `@react-aria/optimize-locales-plugin`, this
+ * also intercepts re-exports passing through the unscoped `react-aria` package.
  */
 function optimizeLocalesPlugin(locales: string[]): Plugin {
 	const included = locales.map((l) => new Intl.Locale(l));
+	/**
+	 * Checks whether a candidate locale matches a configured language/region.
+	 */
 	const matches = (a: Intl.Locale, b: Intl.Locale) =>
 		a.language === b.language && (!b.region || a.region === b.region);
 
 	return {
 		name: "optimize-locales",
 		enforce: "pre",
+		/**
+		 * Redirects unused React Aria locale files to an empty virtual module.
+		 */
 		resolveId(specifier, sourcePath, options) {
 			if (!sourcePath || options?.ssr) return;
 			if (!REACT_ARIA_PATH_RE.test(sourcePath)) return;
@@ -82,6 +86,9 @@ function optimizeLocalesPlugin(locales: string[]): Plugin {
 				return "\0empty-locale";
 			}
 		},
+		/**
+		 * Serves an empty module for excluded React Aria locale imports.
+		 */
 		load(id) {
 			if (id === "\0empty-locale") return "export default {};";
 		},
@@ -90,28 +97,28 @@ function optimizeLocalesPlugin(locales: string[]): Plugin {
 
 ////////////////////////////////////////////////////////////////////////////////
 
+const VENDOR_CHUNKS = [
+	["vendor-react", ["/react/", "/react-dom/", "/scheduler/"]],
+	[
+		"vendor-aria",
+		[
+			"/react-aria-components/",
+			"/react-aria/",
+			"/@react-aria/",
+			"/@react-stately/",
+			"/@internationalized/",
+		],
+	],
+] as const;
+
 /**
- * Assigns node_modules to named vendor chunks for long-term cache stability.
- * Vendor code changes only when dependencies are updated, so these chunks
- * remain cache-valid across application code deploys.
+ * Groups stable vendor packages into dedicated chunks so browser caches survive
+ * application code deploys.
  */
 function manualChunks(id: string): string | undefined {
 	if (!id.includes("node_modules")) return;
-	if (
-		id.includes("/react/") ||
-		id.includes("/react-dom/") ||
-		id.includes("/scheduler/")
-	) {
-		return "vendor-react";
-	}
-	if (
-		id.includes("/react-aria-components/") ||
-		id.includes("/react-aria/") ||
-		id.includes("/@react-aria/") ||
-		id.includes("/@react-stately/") ||
-		id.includes("/@internationalized/")
-	) {
-		return "vendor-aria";
+	for (const [chunk, packages] of VENDOR_CHUNKS) {
+		if (packages.some((pkg) => id.includes(pkg))) return chunk;
 	}
 }
 
@@ -126,10 +133,8 @@ const EXPRESS_SERVER_EXTERNALS = [
 ];
 
 /**
- * Builds the production Express server entry (`src/express-server.ts`) into
- * `dist/express-server.js` and emits production `package.json` and
- * `package-lock.json` after TanStack Start finishes building client and SSR
- * bundles.
+ * Compiles `src/express-server.ts` into `dist/express-server.js` and emits the
+ * production package manifests after TanStack Start finishes building.
  */
 function productionBundlePlugin(): Plugin {
 	return {
@@ -137,6 +142,9 @@ function productionBundlePlugin(): Plugin {
 		apply: "build",
 		buildApp: {
 			order: "post",
+			/**
+			 * Bundles the Express server entry and copies runtime package files.
+			 */
 			async handler(builder) {
 				const root = builder.config.root;
 				const distDir = path.resolve(root, "dist");
@@ -145,6 +153,9 @@ function productionBundlePlugin(): Plugin {
 					root,
 					configFile: false,
 					publicDir: false,
+					resolve: {
+						tsconfigPaths: true,
+					},
 					build: {
 						target: "node26",
 						outDir: distDir,
