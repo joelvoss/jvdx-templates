@@ -1,0 +1,50 @@
+name: Deploy
+
+on:
+  push:
+    tags:
+      - "dev-*"
+      - "prod-*"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/tags/prod-') && 'prod' || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: ⬇️ Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 🔐 Authenticate to Google Cloud (dev)
+        if: startsWith(github.ref, 'refs/tags/dev-')
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+          service_account: <CHANGE_ME>@<PROJECT_ID>.iam.gserviceaccount.com
+
+      - name: 🔐 Authenticate to Google Cloud (prod)
+        if: startsWith(github.ref, 'refs/tags/prod-')
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+          service_account: <CHANGE_ME>@<PROJECT_ID>.iam.gserviceaccount.com
+
+      - name: 🛠️ Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: 🚀 Deploy to dev
+        if: startsWith(github.ref, 'refs/tags/dev-')
+        run: ./Taskfile.sh deploy dev
+
+      - name: 🚀 Deploy to prod
+        if: startsWith(github.ref, 'refs/tags/prod-')
+        run: ./Taskfile.sh deploy prod

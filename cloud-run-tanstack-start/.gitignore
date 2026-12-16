@@ -17,3 +17,8 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# GCP credentials & local scripts
+*-sa.json
+gha-creds-*.json
+/local-scripts
