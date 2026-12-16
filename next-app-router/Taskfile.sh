@@ -49,7 +49,7 @@ lint() {
 }
 
 typecheck() {
-	tsc
+	next typegen && tsc --noEmit
 }
 
 test() {
@@ -106,22 +106,24 @@ deploy() {
 	build
 
 	# NOTE(joel): Build and push docker container into Artifact Registry
-	gcloud -q --verbosity="error" auth configure-docker "${REGION}-docker.pkg.dev"
-	docker build --platform linux/amd64 --tag ${IMAGE_TAG} .
-	docker push ${IMAGE_TAG}
+	gcloud -q --verbosity="error" auth configure-docker "${ARTIFACT_REPO}"
+	docker build --platform linux/amd64 --tag "${IMAGE_TAG}" .
+	docker push "${IMAGE_TAG}"
 
 	# NOTE(joel): Deploy to Cloud Run
 	gcloud -q run deploy "${NAME}" \
 		--platform="managed" \
 		--project="${GOOGLE_CLOUD_PROJECT}" \
 		--region="${REGION}" \
-		--service-account="${CR_SERVICE_ACCOUNT}" \
+		--service-account="${SERVICE_ACCOUNT}" \
 		--image="${IMAGE_TAG}" \
+		--port="3000" \
 		--max-instances="${CR_MAX_INSTANCES}" \
 		--concurrency="${CR_CONCURRENCY}" \
 		--cpu="${CR_CPU}" \
 		--memory="${CR_MEMORY}" \
-		${CR_BUILD_FLAGS}
+		--update-env-vars="GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}" \
+		${DEPLOY_FLAGS}
 }
 
 setup_env() {
@@ -130,34 +132,37 @@ setup_env() {
 
 	case $1 in
 		"prod")
-			export GOOGLE_CLOUD_PROJECT="project-id"
+			export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
 			export REGION="europe-west3"
 			export AR_REPO="docker"
-			export IMAGE_TAG="${REGION}-docker.pkg.dev/${GOOGLE_CLOUD_PROJECT}/${AR_REPO}/${NAME}:${VERSION}"
-			export CR_SERVICE_ACCOUNT="service-account@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
+			export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
 			export CR_MAX_INSTANCES="10"
 			export CR_CONCURRENCY="80"
 			export CR_CPU="1"
 			export CR_MEMORY="512Mi"
-			export CR_BUILD_FLAGS="--allow-unauthenticated"
+			# e.g. "--allow-unauthenticated" for public services
+			export DEPLOY_FLAGS=""
 			;;
 		"dev"|"docker")
-			export GOOGLE_CLOUD_PROJECT="project-id"
+			export GOOGLE_CLOUD_PROJECT="<CHANGE_ME>"
 			export REGION="europe-west3"
 			export AR_REPO="docker"
-			export IMAGE_TAG="${REGION}-docker.pkg.dev/${GOOGLE_CLOUD_PROJECT}/${AR_REPO}/${NAME}:${VERSION}"
-			export CR_SERVICE_ACCOUNT="service-account@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
+			export SERVICE_ACCOUNT="<CHANGE_ME>@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
 			export CR_MAX_INSTANCES="10"
 			export CR_CONCURRENCY="80"
 			export CR_CPU="1"
 			export CR_MEMORY="512Mi"
-			export CR_BUILD_FLAGS="--allow-unauthenticated"
+			# e.g. "--allow-unauthenticated" for public services
+			export DEPLOY_FLAGS=""
 			;;
 		*)
 			echo "Unknown environment specified. Possible values: <prod|dev|docker>"
 			exit 1
 			;;
 	esac
+
+	export ARTIFACT_REPO="${REGION}-docker.pkg.dev"
+	export IMAGE_TAG="${ARTIFACT_REPO}/${GOOGLE_CLOUD_PROJECT}/${AR_REPO}/${NAME}:${VERSION}"
 }
 
 help() {

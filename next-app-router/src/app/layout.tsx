@@ -16,17 +16,34 @@ import { ToastRegion } from '@/shared/toast';
  * and icons.
  */
 export async function generateMetadata(): Promise<Metadata> {
-	const title = 'template-next-app';
-	const description = 'template-next-app';
-	const url = 'https://github.com/joelvoss/jvdx-core';
+	const title = 'next-app-router';
+	const description = 'A Next.js App Router Cloud Run service template.';
+	const url = 'https://example.com';
+	const images = [
+		{ url: '/og-image.png', width: 1200, height: 630, alt: title },
+	];
 
 	return {
+		metadataBase: new URL(url),
 		title: { default: `Home | ${title}`, template: `%s | ${title}` },
 		description,
-		authors: [{ name: 'Joel Voß <mail@joelvoss.com>', url }],
+		authors: [{ name: '<CHANGE_ME>', url }],
 		icons: [
 			{ rel: 'icon', url: '/favicon.ico', type: 'image/x-icon', sizes: 'any' },
 		],
+		openGraph: {
+			title,
+			description,
+			url,
+			type: 'website',
+			images,
+		},
+		twitter: {
+			card: 'summary_large_image',
+			title,
+			description,
+			images: ['/og-image.png'],
+		},
 	};
 }
 

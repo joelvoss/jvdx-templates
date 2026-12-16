@@ -1,6 +1,6 @@
 {
 	"global": {
-		"app-title": "template-next-app",
+		"app-title": "next-app-router",
 		"nav": {
 			"home": "Home",
 			"mutate": "Mutate",
@@ -16,23 +16,23 @@
 		"notifications": "Notifications"
 	},
 	"500": {
-		"title": "500 | template-next-app",
+		"title": "500 | next-app-router",
 		"heading": "Unknown server error",
 		"description": "We are sorry, the page you requested is temporarily unavailable. It could be that you have accessed an incorrect or outdated URL. Please check it again. Or try to find the desired page via our home page.",
 		"link": "← Home page"
 	},
 	"404": {
-		"title": "404 | template-next-app",
+		"title": "404 | next-app-router",
 		"heading": "Sorry, the page you are looking for was not found",
 		"description": "We are sorry, the page you requested does not exist or is temporarily unavailable. It could be that you have accessed an incorrect or outdated URL. Please check it again. Or try to find the desired page via our home page.",
 		"link": "← Home page"
 	},
 	"home": {
-		"title": "Home | template-next-app",
+		"title": "Home | next-app-router",
 		"desc": "This page is rendered on the server (React Server Component) and loads data from GitHub before the page is actually rendered in the browser."
 	},
 	"books": {
-		"title": "Books | template-next-app",
+		"title": "Books | next-app-router",
 		"eyebrow": "Library",
 		"heading": "Book List",
 		"add-book": "Add book",
