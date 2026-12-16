@@ -1,77 +1,50 @@
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+
+import { cacheControl } from '~/lib/cache-control';
+
+/**
+ * Sends a GET request through `cacheControl` and returns the header value.
+ */
+async function getCacheHeader(options?: Parameters<typeof cacheControl>[0]) {
+	let app = new Hono();
+	app.get('/cacheControl/*', cacheControl(options), () => new Response('test'));
+	let res = await app.request('/cacheControl/a');
+	return res.headers.get('Cache-Control');
+}
 
 describe('cacheControl', () => {
-	let cacheControl: typeof import('~/lib/cache-control').cacheControl;
-
-	beforeEach(async () => {
-		vi.resetModules();
-		cacheControl = (await import('~/lib/cache-control')).cacheControl;
+	afterEach(() => {
+		vi.unstubAllEnvs();
 	});
 
 	test('no-cache when options is false', async () => {
-		let app = new Hono();
-		app.get('/cacheControl/*', cacheControl(false), () => new Response('test'));
-
-		let res = await app.request('/cacheControl/a');
-
-		expect(res.headers.get('Cache-Control')).toBe(
+		expect(await getCacheHeader(false)).toBe(
 			'no-cache, no-store, must-revalidate',
 		);
 	});
 
 	test('default cache when options is true', async () => {
-		let app = new Hono();
-		app.get('/cacheControl/*', cacheControl(true), () => new Response('test'));
-
-		let res = await app.request('/cacheControl/a');
-
-		expect(res.headers.get('Cache-Control')).toBe(
+		expect(await getCacheHeader(true)).toBe(
 			'public, max-age=300, s-maxage=600, stale-while-revalidate',
 		);
 	});
 
 	test('no-cache when NODE_ENV is development', async () => {
 		vi.stubEnv('NODE_ENV', 'development');
-
-		let app = new Hono();
-		app.get(
-			'/cacheControl/*',
-			cacheControl({ maxAge: 100, sMaxAge: 200 }),
-			() => new Response('test'),
-		);
-
-		let res = await app.request('/cacheControl/a');
-
-		expect(res.headers.get('Cache-Control')).toBe(
+		expect(await getCacheHeader({ maxAge: 100, sMaxAge: 200 })).toBe(
 			'no-cache, no-store, must-revalidate',
 		);
-
-		vi.unstubAllEnvs();
 	});
 
 	test('with max-age and s-maxage', async () => {
-		let app = new Hono();
-		app.get(
-			'/cacheControl/*',
-			cacheControl({ maxAge: 100, sMaxAge: 200 }),
-			() => new Response('test'),
-		);
-
-		let res = await app.request('/cacheControl/a');
-
-		expect(res.headers.get('Cache-Control')).toBe(
+		expect(await getCacheHeader({ maxAge: 100, sMaxAge: 200 })).toBe(
 			'public, max-age=100, s-maxage=200, stale-while-revalidate',
 		);
 	});
 
 	test('with default max-age and s-maxage', async () => {
-		let app = new Hono();
-		app.get('/cacheControl/*', cacheControl(), () => new Response('test'));
-
-		let res = await app.request('/cacheControl/a');
-
-		expect(res.headers.get('Cache-Control')).toBe(
+		expect(await getCacheHeader()).toBe(
 			'public, max-age=300, s-maxage=600, stale-while-revalidate',
 		);
 	});

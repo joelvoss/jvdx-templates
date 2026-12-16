@@ -8,34 +8,21 @@ type CacheControlOptions =
 	| boolean;
 
 ////////////////////////////////////////////////////////////////////////////////
+
 /**
- * Sets the Cache-Control header for the response.
+ * Sets the `Cache-Control` response header, disabling caching in development
+ * or when `options` is `false`.
  */
 export function cacheControl(
-	_options?: CacheControlOptions,
+	options: CacheControlOptions = {},
 ): MiddlewareHandler {
-	return async function (c, next) {
-		let options: CacheControlOptions = _options ?? {};
-
-		if (process.env.NODE_ENV === 'development') options = false;
-
-		if (typeof options === 'boolean') {
-			if (!options) {
-				c.res.headers.set(
-					'Cache-Control',
-					'no-cache, no-store, must-revalidate',
-				);
-				await next();
-				return;
-			}
-			options = {};
+	return async (c, next) => {
+		let value = 'no-cache, no-store, must-revalidate';
+		if (process.env.NODE_ENV !== 'development' && options !== false) {
+			let { maxAge = 300, sMaxAge = 600 } = options === true ? {} : options;
+			value = `public, max-age=${maxAge}, s-maxage=${sMaxAge}, stale-while-revalidate`;
 		}
-
-		let { maxAge = 300, sMaxAge = 600 } = options;
-		c.res.headers.set(
-			'Cache-Control',
-			`public, max-age=${maxAge}, s-maxage=${sMaxAge}, stale-while-revalidate`,
-		);
+		c.res.headers.set('Cache-Control', value);
 		await next();
 	};
 }

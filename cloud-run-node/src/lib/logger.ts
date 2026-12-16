@@ -1,91 +1,76 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { type MiddlewareHandler } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 
 ////////////////////////////////////////////////////////////////////////////////
 
 export type LogMessage = string | Record<string, unknown>;
-export interface LogContext {
-	[key: string]: unknown;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-let LogSeverity = {
-	INFO: 'INFO',
-	WARN: 'WARN',
-	ERROR: 'ERROR',
-};
+export type LogContext = Record<string, unknown>;
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * A simple structured logger that uses AsyncLocalStorage to maintain context
- * across asynchronous operations. Logs are output as JSON strings with a
- * severity level and any additional context provided.
+ * Creates a structured JSON logger backed by `AsyncLocalStorage` so
+ * request-scoped metadata is automatically attached to every log entry.
  */
 export function createLogger() {
-	let asyncLocalStorage = new AsyncLocalStorage<LogContext>();
+	let storage = new AsyncLocalStorage<LogContext>();
 
 	/**
-	 * Logs a message with the given severity and context. The log entry is a
-	 * JSON string that includes the severity, message, and any context from
-	 * AsyncLocalStorage merged with the provided context.
+	 * Writes a JSON log entry combining stored context, severity, and payload.
 	 */
 	function log(
 		severity: string,
 		message: LogMessage,
 		context: LogContext = {},
 	) {
-		let metadata = { ...asyncLocalStorage.getStore(), ...context };
-		let msg = typeof message === 'string' ? { message } : message;
-
-		console.log(JSON.stringify({ ...metadata, severity, ...msg }));
+		let metadata = { ...storage.getStore(), ...context };
+		let payload = typeof message === 'string' ? { message } : message;
+		console.log(JSON.stringify({ ...metadata, severity, ...payload }));
 	}
 
 	/**
-	 * Adds context to the current AsyncLocalStorage store. This allows you to set
-	 * context that will be included in all subsequent log entries made within the
-	 * same asynchronous execution context.
+	 * Merges additional fields into the current async logging context.
 	 */
 	function addContext(context: LogContext) {
-		asyncLocalStorage.enterWith({
-			...asyncLocalStorage.getStore(),
-			...context,
-		});
+		storage.enterWith({ ...storage.getStore(), ...context });
 	}
 
 	/**
-	 * Runs a callback function within a new AsyncLocalStorage context. This is
-	 * useful for isolating context for specific operations, such as handling a
-	 * request, so that logs generated within that operation include the relevant
-	 * context without affecting other operations.
+	 * Runs a callback inside an isolated logging context.
 	 */
 	function withContext<T>(context: LogContext, callback: () => T) {
-		return asyncLocalStorage.run(context, callback);
+		return storage.run(context, callback);
 	}
 
 	return {
 		addContext,
 		withContext,
+		/**
+		 * Logs an informational entry.
+		 */
 		info: (message: LogMessage, context?: LogContext) =>
-			log(LogSeverity.INFO, message, context),
+			log('INFO', message, context),
+		/**
+		 * Logs a warning entry.
+		 */
 		warn: (message: LogMessage, context?: LogContext) =>
-			log(LogSeverity.WARN, message, context),
+			log('WARNING', message, context),
+		/**
+		 * Logs an error entry.
+		 */
 		error: (message: LogMessage, context?: LogContext) =>
-			log(LogSeverity.ERROR, message, context),
+			log('ERROR', message, context),
 	};
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Hono middleware that initializes the logger context for each incoming
- * request. This middleware should be added early in the middleware chain to
- * ensure that all subsequent handlers have access to the logger context.
+ * Initializes an isolated logging context for each incoming request.
  */
 export function loggerMiddleware(): MiddlewareHandler {
-	return async function (_c, next) {
+	return async (_c, next) => {
 		await logger.withContext({}, next);
 	};
 }
@@ -93,7 +78,6 @@ export function loggerMiddleware(): MiddlewareHandler {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Global logger instance that can be imported and used throughout the
- * application.
+ * Shared application logger instance.
  */
 export let logger = createLogger();

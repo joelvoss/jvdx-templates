@@ -6,7 +6,7 @@ import {
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-import type { Variables } from '../../src/types';
+import type { Variables } from '~/types';
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -18,11 +18,58 @@ describe('trace', () => {
 	let SpanStatusCode: typeof import('~/lib/trace').SpanStatusCode;
 	let parseLegacyTraceContext: typeof import('~/lib/trace').parseLegacyTraceContext;
 
+	/**
+	 * Creates a Hono app with `traceMiddleware` attached.
+	 */
+	function createApp(projectId: string | null = 'test-project-id') {
+		let app = new Hono<{ Variables: Variables }>();
+		app.use(traceMiddleware(projectId ? { projectId } : {}));
+		return app;
+	}
+
+	/**
+	 * Sends a traced `GET /` request and returns trace ID and sampling.
+	 */
+	async function requestTrace(headers?: Record<string, string>) {
+		let app = createApp();
+		app.get('/', (c) =>
+			c.json({
+				id: c.get('traceId'),
+				sampled: Boolean(
+					(trace.getActiveSpan()?.spanContext().traceFlags ?? 0) & 1,
+				),
+			}),
+		);
+		let res = await app.request('/', headers ? { headers } : undefined);
+		return (await res.json()) as { id: string; sampled: boolean };
+	}
+
+	/**
+	 * Registers middleware to spy on active request span methods.
+	 */
+	function spyOnActiveSpan(app: Hono<{ Variables: Variables }>) {
+		let spies = {
+			updateName: undefined as ReturnType<typeof vi.spyOn> | undefined,
+			setAttribute: undefined as ReturnType<typeof vi.spyOn> | undefined,
+			recordException: undefined as ReturnType<typeof vi.spyOn> | undefined,
+			setStatus: undefined as ReturnType<typeof vi.spyOn> | undefined,
+		};
+		app.use(async (_c, next) => {
+			let active = trace.getActiveSpan()!;
+			spies.updateName = vi.spyOn(active, 'updateName');
+			spies.setAttribute = vi.spyOn(active, 'setAttribute');
+			spies.recordException = vi.spyOn(active, 'recordException');
+			spies.setStatus = vi.spyOn(active, 'setStatus');
+			await next();
+		});
+		return spies;
+	}
+
 	beforeEach(async () => {
 		vi.unstubAllEnvs();
 		vi.resetModules();
-		logger = (await import('../../src/lib/logger')).logger;
-		let traceModule = await import('../../src/lib/trace');
+		logger = (await import('~/lib/logger')).logger;
+		let traceModule = await import('~/lib/trace');
 		trace = traceModule.trace;
 		traceMiddleware = traceModule.traceMiddleware;
 		tracer = traceModule.tracer;
@@ -31,17 +78,14 @@ describe('trace', () => {
 	});
 
 	test('creates an active server span for the request', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) => {
-			let active = trace.getActiveSpan();
-			return c.json({
-				activeSpanId: active?.spanContext().spanId,
+		let app = createApp();
+		app.get('/', (c) =>
+			c.json({
+				activeSpanId: trace.getActiveSpan()?.spanContext().spanId,
 				spanId: c.get('spanId'),
 				traceId: c.get('traceId'),
-			});
-		});
+			}),
+		);
 
 		let res = await app.request('/');
 		let body = (await res.json()) as {
@@ -58,44 +102,19 @@ describe('trace', () => {
 	});
 
 	test('uses W3C traceparent as parent context', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) => {
-			return c.json({ id: c.get('traceId') });
+		let body = await requestTrace({
+			traceparent: '00-1234567890abcdef1234567890abcdef-fedcba0987654321-01',
 		});
 
-		let res = await app.request('/', {
-			headers: {
-				traceparent: '00-1234567890abcdef1234567890abcdef-fedcba0987654321-01',
-			},
-		});
-		let body = (await res.json()) as { id: string };
-
-		expect(body).toStrictEqual({
-			id: 'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
-		});
+		expect(body.id).toBe(
+			'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
+		);
 	});
 
 	test('uses X-Cloud-Trace-Context when traceparent is unavailable', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) =>
-			c.json({
-				id: c.get('traceId'),
-				sampled: Boolean(
-					(trace.getActiveSpan()?.spanContext().traceFlags ?? 0) & 1,
-				),
-			}),
-		);
-
-		let res = await app.request('/', {
-			headers: {
-				'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
-			},
+		let body = await requestTrace({
+			'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
 		});
-		let body = (await res.json()) as { id: string; sampled: boolean };
 
 		expect(body).toStrictEqual({
 			id: 'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
@@ -104,24 +123,9 @@ describe('trace', () => {
 	});
 
 	test('preserves unsampled legacy trace context', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) =>
-			c.json({
-				id: c.get('traceId'),
-				sampled: Boolean(
-					(trace.getActiveSpan()?.spanContext().traceFlags ?? 0) & 1,
-				),
-			}),
-		);
-
-		let res = await app.request('/', {
-			headers: {
-				'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=0',
-			},
+		let body = await requestTrace({
+			'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=0',
 		});
-		let body = (await res.json()) as { id: string; sampled: boolean };
 
 		expect(body).toStrictEqual({
 			id: 'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
@@ -130,44 +134,21 @@ describe('trace', () => {
 	});
 
 	test('prefers traceparent over X-Cloud-Trace-Context', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) => c.json({ id: c.get('traceId') }));
-
-		let res = await app.request('/', {
-			headers: {
-				traceparent: '00-fedcba0987654321fedcba0987654321-1234567890abcdef-00',
-				'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
-			},
+		let body = await requestTrace({
+			traceparent: '00-fedcba0987654321fedcba0987654321-1234567890abcdef-00',
+			'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
 		});
-		let body = (await res.json()) as { id: string };
 
-		expect(body).toStrictEqual({
-			id: 'projects/test-project-id/traces/fedcba0987654321fedcba0987654321',
-		});
+		expect(body.id).toBe(
+			'projects/test-project-id/traces/fedcba0987654321fedcba0987654321',
+		);
 	});
 
 	test('preserves an unsampled traceparent over a sampled legacy header', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) =>
-			c.json({
-				id: c.get('traceId'),
-				sampled: Boolean(
-					(trace.getActiveSpan()?.spanContext().traceFlags ?? 0) & 1,
-				),
-			}),
-		);
-
-		let res = await app.request('/', {
-			headers: {
-				traceparent: '00-fedcba0987654321fedcba0987654321-1234567890abcdef-00',
-				'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
-			},
+		let body = await requestTrace({
+			traceparent: '00-fedcba0987654321fedcba0987654321-1234567890abcdef-00',
+			'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
 		});
-		let body = (await res.json()) as { id: string; sampled: boolean };
 
 		expect(body).toStrictEqual({
 			id: 'projects/test-project-id/traces/fedcba0987654321fedcba0987654321',
@@ -176,22 +157,14 @@ describe('trace', () => {
 	});
 
 	test('falls back to legacy context when traceparent is malformed', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		app.get('/', (c) => c.json({ id: c.get('traceId') }));
-
-		let res = await app.request('/', {
-			headers: {
-				traceparent: 'malformed',
-				'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
-			},
+		let body = await requestTrace({
+			traceparent: 'malformed',
+			'x-cloud-trace-context': '1234567890abcdef1234567890abcdef/42;o=1',
 		});
-		let body = (await res.json()) as { id: string };
 
-		expect(body).toStrictEqual({
-			id: 'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
-		});
+		expect(body.id).toBe(
+			'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
+		);
 	});
 
 	test('parses legacy trace and span IDs using OpenTelemetry formats', () => {
@@ -231,23 +204,15 @@ describe('trace', () => {
 	test('omits trace id when project id is unavailable', async () => {
 		vi.stubEnv('GOOGLE_CLOUD_PROJECT', '');
 
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware());
-
-		app.get('/', (c) => {
-			return c.json({ id: c.get('traceId') ?? null });
-		});
+		let app = createApp(null);
+		app.get('/', (c) => c.json({ id: c.get('traceId') ?? null }));
 
 		let res = await app.request('/');
-		let body = (await res.json()) as { id: string | null };
-
-		expect(body).toStrictEqual({ id: null });
+		expect(await res.json()).toStrictEqual({ id: null });
 	});
 
 	test('keeps manually created child spans active inside startActiveSpan', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
+		let app = createApp();
 		app.get('/', async () => {
 			let result = await tracer.startActiveSpan(
 				'child.operation',
@@ -271,106 +236,61 @@ describe('trace', () => {
 	});
 
 	test('renames span to "{method} {route}" using the matched route template', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let updateNameSpy: ReturnType<typeof vi.fn> | undefined;
-		app.get('/v1/books/:id', (c) => {
-			let active = trace.getActiveSpan();
-			updateNameSpy = vi.spyOn(active!, 'updateName');
-			return c.json({ id: c.req.param('id') });
-		});
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
+		app.get('/v1/books/:id', (c) => c.json({ id: c.req.param('id') }));
 
 		let res = await app.request('/v1/books/abc-123');
 
 		expect(res.status).toBe(200);
-		expect(updateNameSpy).toHaveBeenCalledWith('GET /v1/books/:id');
+		expect(spies.updateName).toHaveBeenCalledWith('GET /v1/books/:id');
 	});
 
 	test('sets http.route attribute using the matched route template', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let setAttributeSpy: ReturnType<typeof vi.fn> | undefined;
-		app.get('/v1/books/:id', (c) => {
-			let active = trace.getActiveSpan();
-			setAttributeSpy = vi.spyOn(active!, 'setAttribute');
-			return c.json({ id: c.req.param('id') });
-		});
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
+		app.get('/v1/books/:id', (c) => c.json({ id: c.req.param('id') }));
 
 		await app.request('/v1/books/abc-123');
 
-		expect(setAttributeSpy).toHaveBeenCalledWith('http.route', '/v1/books/:id');
+		expect(spies.setAttribute).toHaveBeenCalledWith(
+			'http.route',
+			'/v1/books/:id',
+		);
 	});
 
 	test('records exceptions caught by a global onError handler on the span', async () => {
-		// NOTE(joel): Hono's `app.onError()` catches exceptions thrown by route
-		// handlers and converts them to a `Response` before `next()` resolves
-		// inside `traceMiddleware`. This test guards against the exception
-		// silently not being recorded on the span in that case.
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let recordExceptionSpy: ReturnType<typeof vi.fn> | undefined;
-		let setStatusSpy: ReturnType<typeof vi.fn> | undefined;
-		app.use(async (_c, next) => {
-			let active = trace.getActiveSpan();
-			recordExceptionSpy = vi.spyOn(active!, 'recordException');
-			setStatusSpy = vi.spyOn(active!, 'setStatus');
-			await next();
-		});
-
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
 		let thrownError = new Error('boom');
 		app.get('/boom', () => {
 			throw thrownError;
 		});
-		app.onError((err, c) => {
-			return c.json({ message: err.message }, 500);
-		});
+		app.onError((err, c) => c.json({ message: err.message }, 500));
 
 		let res = await app.request('/boom');
 
 		expect(res.status).toBe(500);
-		expect(recordExceptionSpy).toHaveBeenCalledWith(thrownError);
-		expect(setStatusSpy).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
+		expect(spies.recordException).toHaveBeenCalledWith(thrownError);
+		expect(spies.setStatus).toHaveBeenCalledWith({
+			code: SpanStatusCode.ERROR,
+		});
 	});
 
 	test('does not record an exception when there is none', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let recordExceptionSpy: ReturnType<typeof vi.fn> | undefined;
-		app.use(async (_c, next) => {
-			let active = trace.getActiveSpan();
-			recordExceptionSpy = vi.spyOn(active!, 'recordException');
-			await next();
-		});
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
 		app.get('/', (c) => c.json({ message: 'ok' }));
 
 		let res = await app.request('/');
 
 		expect(res.status).toBe(200);
-		expect(recordExceptionSpy).not.toHaveBeenCalled();
+		expect(spies.recordException).not.toHaveBeenCalled();
 	});
 
 	test('does not mark the span as errored for expected 4xx client errors', async () => {
-		// NOTE(joel): Per OTel semantic conventions for HTTP servers, span
-		// status should only be marked as an error for 5xx responses (server
-		// faults). A deliberate `HTTPException(404)` (e.g. "book not found") is
-		// expected application behavior, not a failure, and marking it as a
-		// span error would add trace noise for perfectly normal responses.
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let recordExceptionSpy: ReturnType<typeof vi.fn> | undefined;
-		let setStatusSpy: ReturnType<typeof vi.fn> | undefined;
-		app.use(async (_c, next) => {
-			let active = trace.getActiveSpan();
-			recordExceptionSpy = vi.spyOn(active!, 'recordException');
-			setStatusSpy = vi.spyOn(active!, 'setStatus');
-			await next();
-		});
-
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
 		app.get('/missing', () => {
 			throw new Error('not found');
 		});
@@ -379,26 +299,21 @@ describe('trace', () => {
 		let res = await app.request('/missing');
 
 		expect(res.status).toBe(404);
-		expect(recordExceptionSpy).not.toHaveBeenCalled();
-		expect(setStatusSpy).not.toHaveBeenCalled();
+		expect(spies.recordException).not.toHaveBeenCalled();
+		expect(spies.setStatus).not.toHaveBeenCalled();
 	});
 
 	test('marks the span as errored for 5xx responses without a thrown error', async () => {
-		let app = new Hono<{ Variables: Variables }>();
-		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
-		let setStatusSpy: ReturnType<typeof vi.fn> | undefined;
-		app.use(async (_c, next) => {
-			let active = trace.getActiveSpan();
-			setStatusSpy = vi.spyOn(active!, 'setStatus');
-			await next();
-		});
+		let app = createApp();
+		let spies = spyOnActiveSpan(app);
 		app.get('/', (c) => c.json({ message: 'error' }, 503));
 
 		let res = await app.request('/');
 
 		expect(res.status).toBe(503);
-		expect(setStatusSpy).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
+		expect(spies.setStatus).toHaveBeenCalledWith({
+			code: SpanStatusCode.ERROR,
+		});
 	});
 
 	test('adds trace id to logger context for the request', async () => {
@@ -408,7 +323,6 @@ describe('trace', () => {
 			await logger.withContext({}, next);
 		});
 		app.use(traceMiddleware({ projectId: 'test-project-id' }));
-
 		app.get('/', () => {
 			logger.info('Request handled');
 			return Response.json({ message: 'ok' });
@@ -420,8 +334,7 @@ describe('trace', () => {
 			},
 		});
 
-		let log = JSON.parse(consoleSpy.mock.calls[0][0]);
-		expect(log).toEqual({
+		expect(JSON.parse(consoleSpy.mock.calls[0][0])).toEqual({
 			'logging.googleapis.com/spanId': expect.stringMatching(/^[\da-f]{16}$/),
 			'logging.googleapis.com/trace':
 				'projects/test-project-id/traces/1234567890abcdef1234567890abcdef',
@@ -438,14 +351,8 @@ describe('shutdownTracing', () => {
 	beforeEach(() => {
 		vi.unstubAllEnvs();
 		vi.resetModules();
-		// NOTE(joel): `trace.setGlobalTracerProvider()` in `~/lib/trace` registers
-		// global OTel singletons via the OTel API. Re-importing the module (e.g.
-		// via `vi.resetModules()`) creates a *new* provider instance internally,
-		// but the OTel API silently refuses to swap out already-registered
-		// globals. Without explicitly disabling them first, `trace.getTracer` /
-		// `tracer.startSpan` calls below would keep operating against the previous
-		// test's provider (and its exporter), not the fresh one configured for
-		// this test.
+		// Disable OTel globals so re-importing `~/lib/trace` registers
+		// a fresh provider and exporter for each test.
 		otelContext.disable();
 		otelPropagation.disable();
 		otelTrace.disable();
@@ -455,14 +362,12 @@ describe('shutdownTracing', () => {
 		vi.stubEnv('OTEL_TRACES_EXPORTER', 'console');
 		let consoleSpy = vi.spyOn(console, 'dir').mockImplementation(() => {});
 
-		let { shutdownTracing, tracer } = await import('../../src/lib/trace');
+		let { shutdownTracing, tracer } = await import('~/lib/trace');
 
 		let span = tracer.startSpan('unflushed.span');
 		span.end();
 
-		// NOTE(joel): The span above hasn't been exported yet: the
-		// BatchSpanProcessor only exports on its interval (default 5s) or when
-		// explicitly flushed.
+		// BatchSpanProcessor buffers spans until its export interval or flush.
 		expect(consoleSpy).not.toHaveBeenCalled();
 
 		await shutdownTracing();
@@ -479,7 +384,7 @@ describe('shutdownTracing', () => {
 		vi.stubEnv('OTEL_TRACES_EXPORTER', 'none');
 		let consoleSpy = vi.spyOn(console, 'dir').mockImplementation(() => {});
 
-		let { shutdownTracing, tracer } = await import('../../src/lib/trace');
+		let { shutdownTracing, tracer } = await import('~/lib/trace');
 
 		let span = tracer.startSpan('disabled.span');
 		span.end();
