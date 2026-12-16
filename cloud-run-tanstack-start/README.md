@@ -61,11 +61,20 @@ Build the production bundle into `dist/` and run it locally in Docker:
 
 Before deploying, replace the `<CHANGE_ME>` placeholders in `setup_env()` inside
 `Taskfile.sh` (`GOOGLE_CLOUD_PROJECT`, `SERVICE_ACCOUNT`, and `DEPLOY_FLAGS` if
-needed), then build, push, and deploy:
+needed) and in `.github/workflows/deploy.yml` (`workload_identity_provider`,
+`service_account`). Services deploy privately (authenticated) by default because
+`DEPLOY_FLAGS=""`; set `DEPLOY_FLAGS="--allow-unauthenticated"` in `Taskfile.sh`
+only if the service should accept unauthenticated public traffic.
+
+Deploy manually to `<dev|prod>`:
 
 ```shell
 ./Taskfile.sh deploy prod
 ```
+
+Or push a `dev-*` or `prod-*` tag to trigger automated Cloud Run deployment via
+`.github/workflows/deploy.yml` (authenticates via Workload Identity Federation
+and runs `./Taskfile.sh deploy dev` or `./Taskfile.sh deploy prod`).
 
 Before deploying, ensure the following are in place:
 
@@ -85,8 +94,8 @@ This section describes what runs when the app starts and serves a request to
 
 ### 1. Process Startup
 
-Both development and production start from `src/express-server.ts` (run
-directly via `node ./src/express-server.ts` in dev, and built into
+Both development and production start from `src/express-server.ts` (loaded
+through Vite's SSR module loader in `./Taskfile.sh start dev`, and built into
 `dist/express-server.js` for `CMD ["express-server.js"]` in Docker/production).
 
 Files involved:

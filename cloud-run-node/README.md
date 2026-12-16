@@ -43,9 +43,15 @@ Run the service in a local Docker container with tracing disabled:
 
 ## Deployment
 
-`./Taskfile.sh publish_images prod` builds and publishes the Node.js app and
-OpenTelemetry Collector sidecar images. `./Taskfile.sh deploy prod` then
-deploys both images to Cloud Run.
+Before deploying, replace the `<CHANGE_ME>` placeholders in `setup_env` inside
+`Taskfile.sh` (`GOOGLE_CLOUD_PROJECT`, `SERVICE_ACCOUNT`, and `DEPLOY_FLAGS` if
+needed) and in `.github/workflows/deploy.yml` (`workload_identity_provider`,
+`service_account`).
+
+`./Taskfile.sh publish_images <dev|prod>` builds and publishes the Node.js app
+and OpenTelemetry Collector sidecar images. `./Taskfile.sh deploy <dev|prod>`
+then deploys both images to Cloud Run. Automated deployments also run via
+`.github/workflows/deploy.yml` when pushing `dev-*` or `prod-*` tags.
 
 Before deploying, ensure the following are in place:
 
@@ -58,7 +64,7 @@ Before deploying, ensure the following are in place:
   - `firestore.googleapis.com`
 - The `europe-west3/docker` Artifact Registry repository exists.
 - Image tags referenced in `./Taskfile.sh` have been published with
-  `./Taskfile.sh publish_images prod`
+  `./Taskfile.sh publish_images <dev|prod>`
 - The runtime service account exists and has
   - `roles/datastore.user`
   - `roles/serviceusage.serviceUsageConsumer`
@@ -69,9 +75,11 @@ Before deploying, ensure the following are in place:
 - A Firestore database exists, and Cloud Run can reach Firestore and
   `telemetry.googleapis.com:443`.
 
-The deployment task does not configure public access or ingress. Decide that
-policy separately before deploying. If `config/otel-collector-config.yaml`
-changes, rebuild and republish the Collector image under a new revision.
+`DEPLOY_FLAGS` in `Taskfile.sh` (`setup_env`) defaults to `""` so Cloud Run
+deployments remain private (IAM-authenticated) by default. Set
+`DEPLOY_FLAGS="--allow-unauthenticated"` for public services, or decide ingress
+and IAM policy separately. If `config/otel-collector-config.yaml` changes,
+rebuild and republish the Collector image under a new revision.
 
 ## Releases
 

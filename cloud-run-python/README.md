@@ -19,13 +19,13 @@ Validate the template:
 Run the service locally in development mode:
 
 ```shell
-./Taskfile.sh start_dev
+./Taskfile.sh start dev
 ```
 
 Run the service in production mode locally:
 
 ```shell
-./Taskfile.sh start
+./Taskfile.sh start prod
 ```
 
 Run the Docker image build:
@@ -34,19 +34,45 @@ Run the Docker image build:
 docker build .
 ```
 
-Update Python dependencies:
+Update Python dependencies (alongside monthly Dependabot PRs configured in
+`.github/dependabot.yml`):
 
 ```shell
 ./Taskfile.sh update_dependencies
 ```
 
+## Environment Variables
+
+Configured via `Settings` in `src/settings.py`:
+
+- `PYTHON_ENV`: `"development"` or `"production"` (defaults to `"development"`).
+- `GOOGLE_CLOUD_PROJECT` (with `PROJECT` fallback): GCP project ID used for
+  Cloud Logging trace correlation and Cloud Run deployment.
+- `HOST`: Bind address (defaults to `"0.0.0.0"`).
+- `PORT`: HTTP port listened on by Uvicorn (defaults to `3000`; `Dockerfile`
+  sets `ENV PORT=3000`).
+- `WORKERS`: Number of Uvicorn worker processes (defaults to `1`).
+- `CORS_ORIGINS`: JSON list of allowed CORS origins (defaults to `["*"]`,
+  without credentials).
+
 ## Deployment
 
-Set the placeholder values in `Taskfile.sh`, then deploy with:
+Set the `<CHANGE_ME>` placeholder values in `Taskfile.sh` (`setup_env`:
+`GOOGLE_CLOUD_PROJECT`, `SERVICE_ACCOUNT`, and `DEPLOY_FLAGS` if needed) and
+`.github/workflows/deploy.yml`, then deploy manually with:
 
 ```shell
 ./Taskfile.sh deploy prod
 ```
+
+Services deploy private by default (`DEPLOY_FLAGS=""`) on port `3000` with
+`--update-env-vars "GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}"`. Set
+`DEPLOY_FLAGS="--allow-unauthenticated"` in `Taskfile.sh` (`setup_env`) for
+publicly accessible services.
+
+Or push a `dev-*` / `prod-*` tag to trigger automated Cloud Run deployment via
+`.github/workflows/deploy.yml`, which runs `./Taskfile.sh deploy <dev|prod>`
+directly (CI validation runs separately in `.github/workflows/validate.yml`).
 
 ## Releases
 
