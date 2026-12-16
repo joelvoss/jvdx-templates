@@ -4,9 +4,7 @@ import { logger } from '~/lib/logger';
 
 ////////////////////////////////////////////////////////////////////////////////
 
-let client = new GCFirestore({ ignoreUndefinedProperties: true });
-
-////////////////////////////////////////////////////////////////////////////////
+const client = new GCFirestore({ ignoreUndefinedProperties: true });
 
 interface Book {
 	id: string;
@@ -17,27 +15,23 @@ interface Book {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Get all books from the 'books' collection.
+ * Fetch every document in the books collection as a Book record.
  */
 async function listBooks() {
 	logger.info('Listing books from Firestore');
-	let snap = await client.collection('books').get();
-	let books = snap.docs.map((doc) => {
-		return { id: doc.id, ...doc.data() };
-	});
-	return books as Book[];
-}
-
-/**
- * Close the Firestore client connection.
- */
-async function close() {
-	await client.terminate();
+	const { docs } = await client.collection('books').get();
+	return docs.map((doc) => ({ id: doc.id, ...doc.data() })) as Book[];
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
-export let Firestore = {
+/**
+ * Firestore adapter for reading job data and closing the gRPC client.
+ */
+export const Firestore = {
 	listBooks,
-	close,
+	// Terminate the Firestore client so the process can exit cleanly.
+	async close() {
+		await client.terminate();
+	},
 };

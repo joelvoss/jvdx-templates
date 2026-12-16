@@ -1,46 +1,41 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { Firestore } from '~/adapters/firestore';
+
 ////////////////////////////////////////////////////////////////////////////////
 // Mocks
 
-let mockCollection = vi.fn();
-let mockGet = vi.fn();
-let mockTerminate = vi.fn();
-let mockInfo = vi.fn();
-
-vi.mock('@google-cloud/firestore', () => ({
-	Firestore: vi.fn(function () {
-		return {
-			collection: mockCollection,
-			terminate: mockTerminate,
-		};
-	}),
+const mocks = vi.hoisted(() => ({
+	collection: vi.fn(),
+	get: vi.fn(),
+	terminate: vi.fn(),
+	info: vi.fn(),
 }));
 
-vi.mock('../../src/lib/logger', () => ({
-	logger: {
-		info: mockInfo,
+vi.mock('@google-cloud/firestore', () => ({
+	Firestore: class {
+		collection = mocks.collection;
+		terminate = mocks.terminate;
 	},
+}));
+
+vi.mock('~/lib/logger', () => ({
+	logger: { info: mocks.info },
 }));
 
 ////////////////////////////////////////////////////////////////////////////////
 // Tests
 
 describe('Firestore adapter', () => {
-	let Firestore: typeof import('../../src/adapters/firestore').Firestore;
-
-	beforeEach(async () => {
-		vi.resetModules();
+	beforeEach(() => {
 		vi.clearAllMocks();
-
-		mockCollection.mockReturnValue({ get: mockGet });
-		mockTerminate.mockResolvedValue(undefined);
-		Firestore = (await import('../../src/adapters/firestore')).Firestore;
+		mocks.collection.mockReturnValue({ get: mocks.get });
+		mocks.terminate.mockResolvedValue(undefined);
 	});
 
 	describe('listBooks', () => {
 		test('reads every document from the books collection', async () => {
-			mockGet.mockResolvedValue({
+			mocks.get.mockResolvedValue({
 				docs: [
 					{
 						id: 'book-1',
@@ -53,44 +48,36 @@ describe('Firestore adapter', () => {
 				],
 			});
 
-			let books = await Firestore.listBooks();
+			const books = await Firestore.listBooks();
 
-			expect(mockInfo).toHaveBeenCalledWith('Listing books from Firestore');
-			expect(mockCollection).toHaveBeenCalledWith('books');
-			expect(mockGet).toHaveBeenCalledTimes(1);
+			expect(mocks.info).toHaveBeenCalledWith('Listing books from Firestore');
+			expect(mocks.collection).toHaveBeenCalledWith('books');
+			expect(mocks.get).toHaveBeenCalledTimes(1);
 			expect(books).toEqual([
-				{
-					id: 'book-1',
-					title: 'Dune',
-					author: 'Frank Herbert',
-				},
-				{
-					id: 'book-2',
-					title: 'Neuromancer',
-					author: 'William Gibson',
-				},
+				{ id: 'book-1', title: 'Dune', author: 'Frank Herbert' },
+				{ id: 'book-2', title: 'Neuromancer', author: 'William Gibson' },
 			]);
 		});
 
 		test('returns an empty list when the collection has no documents', async () => {
-			mockGet.mockResolvedValue({ docs: [] });
+			mocks.get.mockResolvedValue({ docs: [] });
 
-			let books = await Firestore.listBooks();
-
-			expect(books).toEqual([]);
+			expect(await Firestore.listBooks()).toEqual([]);
 		});
 
 		test('lets Firestore read failures reject to the caller', async () => {
-			let error = new Error('Firestore unavailable');
-			mockGet.mockRejectedValue(error);
+			const error = new Error('Firestore unavailable');
+			mocks.get.mockRejectedValue(error);
 
 			await expect(Firestore.listBooks()).rejects.toThrow(error);
 		});
+	});
 
+	describe('close', () => {
 		test('closes the Firestore client', async () => {
 			await Firestore.close();
 
-			expect(mockTerminate).toHaveBeenCalledTimes(1);
+			expect(mocks.terminate).toHaveBeenCalledTimes(1);
 		});
 	});
 });
