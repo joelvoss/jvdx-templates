@@ -1,56 +1,42 @@
 # Version: 1
-#
-# Google-Built OpenTelemetry Collector documentation:
-# https://docs.cloud.google.com/stackdriver/docs/instrumentation/google-built-otel
-# Cloud Run deployment guide:
-# https://docs.cloud.google.com/stackdriver/docs/instrumentation/opentelemetry-collector-cloud-run
-# Configuration reference and validation command:
-# https://opentelemetry.io/docs/collector/configuration/
+# Google-Built OpenTelemetry Collector config for Cloud Run sidecar tracing.
+# Reference: https://opentelemetry.io/docs/collector/configuration/
 
 receivers:
-  # The application sends OTLP traces to the sidecar over the local container
-  # network. Only HTTP is enabled because the Node.js exporter uses OTLP/HTTP.
+  # Receive OTLP/HTTP traces from the app container over loopback.
   otlp:
     protocols:
       http:
         endpoint: localhost:4318
 
 processors:
-  # Protect the sidecar from memory pressure during traffic spikes. The
-  # Collector drops data rather than allowing the container to be OOM-killed.
-  # This runs first in the pipeline so later processors cannot grow memory
-  # usage without a limit.
+  # Drop data under memory pressure before the sidecar is OOM-killed.
+  # Runs first to bound memory growth in downstream processors.
   memory_limiter:
     check_interval: 1s
     limit_percentage: 65
     spike_limit_percentage: 20
 
-  # Add Google Cloud resource metadata such as project and service identity.
-  # The transform processor below depends on the attributes added here.
+  # Attach GCP resource metadata used by transform/set_project_id below.
   resourcedetection:
     detectors: [gcp]
     timeout: 10s
 
-  # Normalize equivalent resource attributes emitted by different
-  # instrumentation or resource detectors. This depends on resourcedetection
-  # having run first, but also accepts attributes supplied by the application.
+  # Normalize project ID resource attributes across detectors and app spans.
   transform/set_project_id:
     error_mode: ignore
     trace_statements:
       - set(resource.attributes["gcp.project_id"], resource.attributes["gcp.project.id"]) where resource.attributes["gcp.project.id"] != nil
       - set(resource.attributes["gcp.project_id"], resource.attributes["cloud.account.id"]) where resource.attributes["gcp.project_id"] == nil and resource.attributes["cloud.account.id"] != nil
 
-  # Group enriched, bounded trace batches to reduce export overhead while
-  # keeping delivery delay low for a request-serving Cloud Run service.
-  # This is intentionally last because it prepares spans for export.
+  # Batch enriched spans before export to reduce RPC overhead.
   batch:
     send_batch_max_size: 200
     send_batch_size: 200
     timeout: 5s
 
 exporters:
-  # Send traces to Google Cloud Telemetry using the OTLP endpoint over TLS.
-  # The exporter depends on googleclientauth being enabled in service.extensions.
+  # Export traces to Google Cloud Telemetry over TLS via googleclientauth.
   otlp:
     endpoint: telemetry.googleapis.com:443
     compression: none
@@ -59,23 +45,20 @@ exporters:
       authenticator: googleclientauth
 
 extensions:
-  # Expose a liveness endpoint for Cloud Run health checks and local probing.
+  # Liveness endpoint for Cloud Run health probes.
   health_check:
     endpoint: 0.0.0.0:13133
-  # Enables Google authentication for the OTLP exporter using the runtime
-  # service account's Application Default Credentials.
+  # Authenticate OTLP exports with the runtime service account's ADC.
   googleclientauth:
 
 service:
-  # Extensions must be listed here to be instantiated; defining them above is
-  # not enough to activate them.
+  # Extensions must be listed here to be activated.
   extensions:
     - health_check
     - googleclientauth
   pipelines:
-    # Component names here must match the definitions above. The order is
-    # intentional: protect memory, detect resources, normalize project ID,
-    # batch, and finally export to Google Cloud.
+    # Order matters: limit memory, detect GCP metadata, normalize project ID,
+    # batch spans, then export.
     traces:
       receivers:
         - otlp

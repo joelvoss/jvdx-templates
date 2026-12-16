@@ -2,10 +2,6 @@ FROM node:26-trixie-slim AS build
 
 WORKDIR /app
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends jq \
- && rm -rf /var/lib/apt/lists/*
-
 COPY package.json package-lock.json Taskfile.sh tsconfig.json vite.config.ts ./
 
 RUN ["npm", "ci"]
