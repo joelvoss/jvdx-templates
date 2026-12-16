@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { ErrorBoundary } from "~/shared/error-boundary";
@@ -16,6 +16,9 @@ vi.mock("@tanstack/react-router", () => {
 
 type BombProps = { boom: boolean; message?: string };
 
+/**
+ * Throws when `boom` is true so tests can trigger the error boundary.
+ */
 function Bomb({ boom, message = "boom" }: BombProps) {
 	if (boom) throw new Error(message);
 	return <div data-testid="ok">ok</div>;
@@ -24,6 +27,10 @@ function Bomb({ boom, message = "boom" }: BombProps) {
 ////////////////////////////////////////////////////////////////////////////////
 
 describe("ErrorBoundary", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
 	it("renders children when there is no error", async () => {
 		const screen = await render(
 			<ErrorBoundary fallback={<div data-testid="fallback" />}>
@@ -35,9 +42,7 @@ describe("ErrorBoundary", () => {
 	});
 
 	it("renders fallback when a child throws", async () => {
-		const consoleSpy = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
 
 		const screen = await render(
 			<ErrorBoundary
@@ -52,15 +57,14 @@ describe("ErrorBoundary", () => {
 		await expect
 			.element(screen.getByTestId("fallback"))
 			.toHaveTextContent("boom");
-
-		consoleSpy.mockRestore();
 	});
 
 	it("resets when resetKey changes", async () => {
-		const consoleSpy = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
 
+		/**
+		 * Holds toggle controls to clear the error and bump `resetKey`.
+		 */
 		function Wrapper() {
 			const [boom, setBoom] = useState(true);
 			const [resetKey, setResetKey] = useState(0);
@@ -94,14 +98,10 @@ describe("ErrorBoundary", () => {
 		await screen.getByTestId("fix").click();
 
 		await expect.element(screen.getByTestId("ok")).toBeInTheDocument();
-
-		consoleSpy.mockRestore();
 	});
 
 	it("maps notFound errors to a friendly message", async () => {
-		const consoleSpy = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
 
 		const screen = await render(
 			<ErrorBoundary
@@ -116,7 +116,5 @@ describe("ErrorBoundary", () => {
 		await expect
 			.element(screen.getByTestId("fallback"))
 			.toHaveTextContent("The requested resource was not found");
-
-		consoleSpy.mockRestore();
 	});
 });

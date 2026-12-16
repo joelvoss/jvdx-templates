@@ -18,8 +18,7 @@ const Route = getRouteApi("/{-$locale}/books/$id/");
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Book Delete Dialog Component.
- * Displays a confirmation dialog for deleting a book.
+ * Renders the URL-driven delete confirmation modal for the active book record.
  */
 export function BookDeleteDialog() {
 	const { id } = Route.useParams();
@@ -27,12 +26,14 @@ export function BookDeleteDialog() {
 	const t = useTranslations("routes.books.deleteDialog");
 
 	const { modal } = Route.useSearch();
-	const showDelete = modal != null && modal === "delete";
+	const showDelete = modal === "delete";
 
 	const { mutate, isPending, error, reset } = useMutation(
 		deleteBookMutationOpts({ id }),
 	);
 	const navigate = Route.useNavigate();
+
+	// Clears prior mutation errors and closes the dialog via search params.
 	const closeModal = () => {
 		reset();
 		void navigate({
@@ -40,6 +41,7 @@ export function BookDeleteDialog() {
 		});
 	};
 
+	// Runs the delete mutation, shows a confirmation toast, and returns home.
 	const onDelete = () => {
 		mutate(undefined, {
 			onSuccess: () => {
@@ -66,12 +68,19 @@ export function BookDeleteDialog() {
 	return (
 		<Modal isDismissable isOpen={showDelete} onOpenChange={closeModal}>
 			<Dialog>
-				<Heading slot="title" className="mb-4 text-xl font-bold text-gray-900">
+				<Heading
+					slot="title"
+					className="text-xl font-semibold tracking-tight text-on-surface"
+				>
 					{t("title")}
 				</Heading>
-				<p className="mb-6 text-gray-700">
+				<p className="mt-3 text-sm leading-relaxed text-pretty text-on-surface-variant">
 					{t.rich("confirm", {
-						strong: (chunks) => <strong>{chunks}</strong>,
+						strong: (chunks) => (
+							<strong className="font-semibold text-on-surface">
+								{chunks}
+							</strong>
+						),
 						title: data.title,
 					})}
 				</p>
@@ -79,23 +88,28 @@ export function BookDeleteDialog() {
 				{globalErrors?.length ? (
 					<div
 						role="alert"
-						className="mb-6 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+						className="mt-5 flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-container p-3.5 text-sm text-on-danger-container"
 					>
-						<p className="font-medium">{t("errorTitle")}</p>
-						<ul className="mt-2 list-disc space-y-1 pl-5">
-							{globalErrors.map((message, index) => (
-								<li key={index}>{message}</li>
-							))}
-						</ul>
+						<svg className="mt-0.5 size-4 shrink-0" aria-hidden="true">
+							<use href="#alert-circle" />
+						</svg>
+						<div className="min-w-0 flex-1">
+							<p className="font-medium">{t("errorTitle")}</p>
+							<ul className="mt-1.5 list-disc space-y-1 ps-5">
+								{globalErrors.map((message, index) => (
+									<li key={index}>{message}</li>
+								))}
+							</ul>
+						</div>
 					</div>
 				) : null}
 
-				<div className="flex gap-4">
+				<div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
 					<button
 						type="button"
 						onClick={closeModal}
 						disabled={isPending}
-						className="flex-1 rounded-lg bg-gray-200 px-4 py-2 text-gray-700 transition-colors hover:bg-gray-300 disabled:opacity-50"
+						className="cursor-pointer rounded-full border border-outline-variant bg-surface px-5 py-2.5 text-sm font-medium text-on-surface transition-colors hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
 					>
 						{t("cancel")}
 					</button>
@@ -103,7 +117,7 @@ export function BookDeleteDialog() {
 						type="button"
 						onClick={onDelete}
 						disabled={isPending}
-						className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+						className="cursor-pointer rounded-full bg-danger px-5 py-2.5 text-sm font-medium text-on-primary transition-colors hover:bg-danger/90 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
 					>
 						{isPending ? t("deleting") : t("delete")}
 					</button>

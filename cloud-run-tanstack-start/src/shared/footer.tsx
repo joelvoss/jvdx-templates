@@ -5,16 +5,15 @@ const CURRENT_YEAR = new Date().getFullYear();
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Footer Component.
- * Renders a simple footer with copyright information.
+ * Renders the application footer with localized copyright text.
  */
 export function Footer() {
 	const t = useTranslations("shared.footer");
 
 	return (
-		<footer className="mt-12 border-t border-gray-200 bg-white">
+		<footer className="mt-12 border-t border-outline-variant bg-surface">
 			<div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-				<p className="text-center text-sm text-gray-500">
+				<p className="text-center text-sm text-on-surface-variant">
 					{t("copy", { year: CURRENT_YEAR })}
 				</p>
 			</div>

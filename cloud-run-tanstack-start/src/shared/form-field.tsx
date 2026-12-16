@@ -46,8 +46,8 @@ type InputFieldProps = BaseFormFieldProps &
 export type FormFieldProps = InputFieldProps | TextAreaFieldProps;
 
 /**
- * Form Field Component.
- * Renders a labeled input or textarea with validation error display.
+ * Renders a labeled `<input>` or auto-sizing React Aria `<TextArea>` along
+ * with required markers and inline validation messages.
  */
 export function FormField(props: FormFieldProps) {
 	const id = props.id || props.name;
@@ -57,16 +57,22 @@ export function FormField(props: FormFieldProps) {
 		<div>
 			<label
 				htmlFor={id}
-				className="mb-2 block text-sm font-medium text-gray-700"
+				className="mb-1.5 block text-sm font-medium text-on-surface"
 			>
 				{props.label}
-				{required ? <span className="text-red-500">*</span> : null}
+				{required ? (
+					<span className="ms-0.5 text-danger" aria-hidden="true">
+						*
+					</span>
+				) : null}
 			</label>
 
 			{renderControl(props, id, required)}
 
 			{props.issue ? (
-				<p className="mt-1 text-sm text-red-600">{props.issue}</p>
+				<p id={`${id}-issue`} className="mt-1.5 text-sm text-danger">
+					{props.issue}
+				</p>
 			) : null}
 		</div>
 	);
@@ -74,12 +80,28 @@ export function FormField(props: FormFieldProps) {
 
 ////////////////////////////////////////////////////////////////////////////////
 
+/**
+ * Renders the underlying `<input>` or `<TextArea>` control for `FormField`.
+ */
 function renderControl(props: FormFieldProps, id: string, required: boolean) {
 	const controlClassName = clsx(
-		"w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-sky-500 focus:ring-2 focus:ring-sky-500",
-		props.issue ? "border-red-500" : null,
+		"w-full rounded-lg border bg-surface px-3.5 py-2 text-sm text-on-surface transition-colors placeholder:text-on-surface-variant/70",
+		"pointer-coarse:min-h-11 pointer-coarse:py-2.5",
+		"focus:outline-2 focus:outline-offset-0",
+		"disabled:cursor-not-allowed disabled:bg-surface-container disabled:text-on-surface-variant disabled:opacity-70",
+		"read-only:bg-surface-container/60",
+		props.issue
+			? "border-danger focus:border-danger focus:outline-danger/25"
+			: "border-outline hover:border-on-surface-variant focus:border-primary focus:outline-primary/25",
 		props.className,
 	);
+
+	const invalidProps = props.issue
+		? {
+				"aria-invalid": true as const,
+				"aria-describedby": `${id}-issue`,
+			}
+		: {};
 
 	if (props.type === "textarea") {
 		const {
@@ -97,6 +119,7 @@ function renderControl(props: FormFieldProps, id: string, required: boolean) {
 		return (
 			<TextArea
 				{...rest}
+				{...invalidProps}
 				id={id}
 				required={required}
 				rows={rows}
@@ -124,6 +147,7 @@ function renderControl(props: FormFieldProps, id: string, required: boolean) {
 	return (
 		<input
 			{...rest}
+			{...invalidProps}
 			type={type}
 			id={id}
 			required={required}

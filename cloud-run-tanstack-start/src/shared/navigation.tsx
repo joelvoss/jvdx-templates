@@ -3,30 +3,37 @@ import { Link } from "@tanstack/react-router";
 
 import { useTranslations } from "~/shared/i18n";
 import { LanguageSwitcher } from "~/shared/language-switcher";
+import { ThemeToggle } from "~/shared/theme-toggle";
 
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Navigation Component.
- * Renders a responsive navigation bar with links and a language switcher.
+ * Renders the top navigation bar with route links and language switcher.
  */
 export function Navigation() {
 	const t = useTranslations("shared.navigation");
 
 	return (
-		<nav className="border-b border-gray-200 bg-white shadow-sm">
+		<nav className="sticky top-0 z-10 border-b border-outline-variant bg-surface-translucent backdrop-blur-md">
 			<div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-				<div className="flex h-16 justify-between">
-					<div className="flex items-center">
-						<Link to="/{-$locale}" className="text-2xl font-bold text-sky-600">
-							{t("title")}
+				<div className="flex h-16 items-center justify-between gap-2 sm:gap-4">
+					<div className="flex min-w-0 items-center">
+						<Link
+							to="/{-$locale}"
+							className="inline-flex items-center gap-2 rounded-lg py-1 pe-1.5 text-base font-semibold tracking-tight whitespace-nowrap text-on-surface transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-2.5 sm:pe-2 sm:text-lg"
+						>
+							<svg className="size-6 shrink-0 sm:size-7" aria-hidden="true">
+								<use href="#brand-mark" />
+							</svg>
+							<span>{t("title")}</span>
 						</Link>
-						<div className="ml-10 flex space-x-8">
+						<div className="ms-2 flex items-center gap-1.5 sm:ms-8 sm:gap-2">
 							<NavLink to="/{-$locale}/books">{t("nav.books")}</NavLink>
 						</div>
 					</div>
 
-					<div className="flex items-center">
+					<div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+						<ThemeToggle />
 						<LanguageSwitcher />
 					</div>
 				</div>
@@ -38,20 +45,20 @@ export function Navigation() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * NavLink Component.
- * A wrapper around the Link component that applies active/inactive styles
- * based on the current route.
+ * Renders a navigation link with active and inactive pill styles.
  */
 function NavLink(props: LinkComponentProps) {
 	return (
 		<Link
 			{...props}
-			className="inline-flex items-center border-b-2 px-1 pt-1 text-sm font-medium"
+			className="inline-flex items-center rounded-full px-2.5 py-1 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-3.5 sm:py-1.5"
 			inactiveProps={{
 				className:
-					"border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700",
+					"text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
 			}}
-			activeProps={{ className: "border-sky-500 text-gray-900" }}
+			activeProps={{
+				className: "bg-primary-container text-on-primary-container",
+			}}
 		>
 			{props.children}
 		</Link>

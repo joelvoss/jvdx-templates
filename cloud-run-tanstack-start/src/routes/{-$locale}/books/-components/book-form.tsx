@@ -29,7 +29,7 @@ interface BookFormProps {
 	globalErrorTitle: string;
 	submitLabel: string;
 	isPending: boolean;
-	onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+	onSubmit: (data: FormData) => void;
 	cancelTo: "/{-$locale}/books" | "/{-$locale}/books/$id";
 }
 
@@ -37,9 +37,12 @@ const CURRENT_YEAR = new Date().getFullYear();
 
 ////////////////////////////////////////////////////////////////////////////////
 
+/**
+ * Shared create/edit form for book records with field-level validation issues
+ * and a top-level error alert banner.
+ */
 export function BookForm(props: BookFormProps) {
 	const t = useTranslations("routes.books.form");
-	const currentYear = CURRENT_YEAR;
 	const fieldIssues = props.issues?.nested;
 	const globalErrors = props.issues?.root;
 
@@ -48,20 +51,29 @@ export function BookForm(props: BookFormProps) {
 			{globalErrors?.length ? (
 				<div
 					role="alert"
-					className="mb-6 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+					className="mb-6 flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-container p-4 text-sm text-on-danger-container"
 				>
-					<p className="font-medium">{props.globalErrorTitle}</p>
-					<ul className="mt-2 list-disc space-y-1 pl-5">
-						{globalErrors.map((message, index) => (
-							<li key={index}>{message}</li>
-						))}
-					</ul>
+					<svg className="mt-0.5 size-4 shrink-0" aria-hidden="true">
+						<use href="#alert-circle" />
+					</svg>
+					<div className="min-w-0 flex-1">
+						<p className="font-medium">{props.globalErrorTitle}</p>
+						<ul className="mt-1.5 list-disc space-y-1 ps-5">
+							{globalErrors.map((message, index) => (
+								<li key={index}>{message}</li>
+							))}
+						</ul>
+					</div>
 				</div>
 			) : null}
 
 			<form
-				className="space-y-6 rounded-lg bg-white p-6 shadow-md"
-				onSubmit={props.onSubmit}
+				className="space-y-6 rounded-xl border border-outline-variant bg-surface p-6 sm:p-8"
+				onSubmit={(e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					props.onSubmit(new FormData(e.currentTarget));
+				}}
 			>
 				{props.book?.id ? (
 					<input type="hidden" name="id" value={props.book.id} />
@@ -81,28 +93,32 @@ export function BookForm(props: BookFormProps) {
 					defaultValue={props.book?.author}
 					issue={fieldIssues?.author ? t("validation.authorMin") : undefined}
 				/>
-				<FormField
-					name="isbn"
-					label={t("fields.isbn")}
-					required
-					placeholder={t("placeholders.isbn")}
-					defaultValue={props.book?.isbn}
-					issue={fieldIssues?.isbn ? t("validation.isbnInvalid") : undefined}
-				/>
-				<FormField
-					name="publishedYear"
-					label={t("fields.publishedYear")}
-					required
-					type="number"
-					min="1000"
-					max={currentYear}
-					defaultValue={props.book?.publishedYear}
-					issue={
-						fieldIssues?.publishedYear
-							? t("validation.publishedYearRange", { year: currentYear })
-							: undefined
-					}
-				/>
+				<div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+					<FormField
+						name="isbn"
+						label={t("fields.isbn")}
+						required
+						placeholder={t("placeholders.isbn")}
+						defaultValue={props.book?.isbn}
+						className="font-mono"
+						issue={fieldIssues?.isbn ? t("validation.isbnInvalid") : undefined}
+					/>
+					<FormField
+						name="publishedYear"
+						label={t("fields.publishedYear")}
+						required
+						type="number"
+						min="1000"
+						max={CURRENT_YEAR}
+						defaultValue={props.book?.publishedYear}
+						className="tabular-nums"
+						issue={
+							fieldIssues?.publishedYear
+								? t("validation.publishedYearRange", { year: CURRENT_YEAR })
+								: undefined
+						}
+					/>
+				</div>
 				<FormField
 					name="description"
 					label={t("fields.description")}
@@ -127,31 +143,31 @@ export function BookForm(props: BookFormProps) {
 					}
 				/>
 
-				<div className="flex gap-4">
-					<button
-						type="submit"
-						disabled={props.isPending}
-						className="flex-1 cursor-pointer rounded-lg bg-sky-600 px-6 py-3 font-medium text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-gray-400"
-					>
-						{props.isPending ? t("actions.saving") : props.submitLabel}
-					</button>
-
+				<div className="flex flex-col-reverse gap-3 border-t border-outline-variant pt-6 sm:flex-row sm:justify-end">
 					{props.cancelTo === "/{-$locale}/books/$id" ? (
 						<Link
 							to="/{-$locale}/books/$id"
 							params={{ id: props.id! }}
-							className="flex-1 rounded-lg bg-gray-200 px-6 py-3 text-center font-medium text-gray-700 transition-colors hover:bg-gray-300"
+							className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface px-6 py-2.5 text-center text-sm font-medium text-on-surface transition-colors hover:bg-surface-container pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
 						>
 							{t("actions.cancel")}
 						</Link>
 					) : (
 						<Link
 							to="/{-$locale}/books"
-							className="flex-1 rounded-lg bg-gray-200 px-6 py-3 text-center font-medium text-gray-700 transition-colors hover:bg-gray-300"
+							className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface px-6 py-2.5 text-center text-sm font-medium text-on-surface transition-colors hover:bg-surface-container pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
 						>
 							{t("actions.cancel")}
 						</Link>
 					)}
+
+					<button
+						type="submit"
+						disabled={props.isPending}
+						className="inline-flex cursor-pointer items-center justify-center rounded-full bg-primary px-6 py-2.5 text-sm font-medium text-on-primary transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+					>
+						{props.isPending ? t("actions.saving") : props.submitLabel}
+					</button>
 				</div>
 			</form>
 		</>

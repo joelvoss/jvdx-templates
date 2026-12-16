@@ -189,6 +189,70 @@ describe("site browser integration", () => {
 	);
 
 	it(
+		"toggles light and dark themes, updates tokens, and persists across reloads",
+		async () => {
+			await page.goto("/", { waitUntil: "networkidle" });
+
+			const html = page.locator("html");
+			expect(await html.getAttribute("data-theme")).toBeNull();
+
+			const getBodyColors = () =>
+				page.evaluate(() => {
+					const styles = getComputedStyle(document.body);
+					return {
+						backgroundColor: styles.backgroundColor,
+						color: styles.color,
+					};
+				});
+
+			const lightColors = await getBodyColors();
+
+			const toDarkButton = page.getByRole("button", {
+				name: "Switch to dark mode",
+			});
+			await expect(toDarkButton.isVisible()).resolves.toBe(true);
+			await toDarkButton.click();
+
+			expect(await html.getAttribute("data-theme")).toBe("dark");
+			const toLightButton = page.getByRole("button", {
+				name: "Switch to light mode",
+			});
+			await expect(toLightButton.isVisible()).resolves.toBe(true);
+
+			const darkColors = await getBodyColors();
+			expect(darkColors.backgroundColor).not.toBe(lightColors.backgroundColor);
+			expect(darkColors.color).not.toBe(lightColors.color);
+
+			const darkCookie = (await context!.cookies()).find(
+				(c) => c.name === "__app_theme",
+			);
+			expect(darkCookie?.value).toBe("dark");
+
+			await page.reload({ waitUntil: "networkidle" });
+			expect(await html.getAttribute("data-theme")).toBe("dark");
+			expect(await getBodyColors()).toEqual(darkColors);
+			await expect(
+				page.getByRole("button", { name: "Switch to light mode" }).isVisible(),
+			).resolves.toBe(true);
+
+			await page.getByRole("button", { name: "Switch to light mode" }).click();
+			expect(await html.getAttribute("data-theme")).toBe("light");
+			expect(await getBodyColors()).toEqual(lightColors);
+
+			const lightCookie = (await context!.cookies()).find(
+				(c) => c.name === "__app_theme",
+			);
+			expect(lightCookie?.value).toBe("light");
+
+			await page.reload({ waitUntil: "networkidle" });
+			expect(await html.getAttribute("data-theme")).toBe("light");
+			expect(await getBodyColors()).toEqual(lightColors);
+			expect(pageErrors).toEqual([]);
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
 		"switches locales, redirects default /en URLs canonically, and localizes 404 pages",
 		async () => {
 			await page.goto("/", { waitUntil: "networkidle" });

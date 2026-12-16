@@ -7,11 +7,8 @@ import {
 	type ToastProps,
 	Button as RACButton,
 	Text as RACText,
-	composeRenderProps,
 } from "react-aria-components";
 import { flushSync } from "react-dom";
-
-import { clsx } from "~/lib/clsx";
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -21,11 +18,10 @@ export interface TContent {
 }
 
 /**
- * A queue to manage toasts throughout the application.
- * You can add toasts to this queue from anywhere in your app.
+ * Shared toast notification queue used across routes and mutations.
  */
 export const toastQueue = new RACToastQueue<TContent>({
-	// Wrap state updates in a CSS view transition.
+	// Wraps toast queue mutations in a CSS view transition when supported.
 	wrapUpdate(fn) {
 		if ("startViewTransition" in document) {
 			document.startViewTransition(() => {
@@ -40,23 +36,31 @@ export const toastQueue = new RACToastQueue<TContent>({
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Toast Region Component.
- * Renders the toast region that displays toasts from the queue.
+ * Renders the fixed viewport container for active toast notifications.
  */
 export function ToastRegion() {
 	return (
 		<RACToastRegion
 			queue={toastQueue}
-			className="fixed right-4 bottom-4 flex flex-col-reverse gap-2 rounded-lg outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 focus-visible:outline-solid"
+			className="fixed inset-e-4 bottom-4 z-30 flex flex-col-reverse gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary focus-visible:outline-solid"
 		>
 			{({ toast }) => (
 				<Toast toast={toast}>
-					<RACToastContent className="flex min-w-0 flex-1 flex-col">
-						<RACText slot="title" className="font-semibold text-white text-sm">
+					<svg className="size-4 shrink-0 text-success" aria-hidden="true">
+						<use href="#check-circle" />
+					</svg>
+					<RACToastContent className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<RACText
+							slot="title"
+							className="text-sm font-semibold text-inverse-on-surface"
+						>
 							{toast.content.title}
 						</RACText>
 						{toast.content.description && (
-							<RACText slot="description" className="text-xs text-white">
+							<RACText
+								slot="description"
+								className="text-xs text-inverse-on-surface/80"
+							>
 								{toast.content.description}
 							</RACText>
 						)}
@@ -64,9 +68,9 @@ export function ToastRegion() {
 					<RACButton
 						slot="close"
 						aria-label="Close"
-						className="flex h-8 w-8 flex-none cursor-pointer appearance-none items-center justify-center rounded-sm border-none bg-transparent p-0 text-white outline-none [-webkit-tap-highlight-color:transparent] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white focus-visible:outline-solid pressed:bg-white/15"
+						className="flex size-8 flex-none cursor-pointer appearance-none items-center justify-center rounded-full border-none bg-transparent p-0 text-inverse-on-surface/80 outline-none [-webkit-tap-highlight-color:transparent] transition-colors hover:bg-inverse-on-surface/10 hover:text-inverse-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-inverse-on-surface focus-visible:outline-solid pressed:bg-inverse-on-surface/15"
 					>
-						<svg className="w-4 h-4">
+						<svg className="size-4" aria-hidden="true">
 							<use href="#close" />
 						</svg>
 					</RACButton>
@@ -79,33 +83,14 @@ export function ToastRegion() {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Custom Toast Component.
- * Styles the individual toast notifications.
+ * Renders a styled toast item with a unique view-transition name.
  */
 function Toast(props: ToastProps<TContent>) {
-	const { className, ...rest } = props;
-
 	return (
 		<RACToast
-			{...rest}
+			{...props}
 			style={{ viewTransitionName: props.toast.key } as CSSProperties}
-			className={composeTailwindRenderProps(
-				className,
-				"flex w-75 items-center gap-4 rounded-lg bg-sky-600 px-4 py-3 font-sans outline-none [view-transition-class:toast] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 focus-visible:outline-solid forced-colors:outline",
-			)}
+			className="flex w-80 max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-inverse-surface px-4 py-3 font-sans text-inverse-on-surface shadow-lg outline-none [view-transition-class:toast] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary focus-visible:outline-solid forced-colors:outline"
 		/>
 	);
-}
-
-////////////////////////////////////////////////////////////////////////////////
-
-/**
- * Utility function to compose Tailwind CSS classes with optional dynamic
- * class names.
- */
-function composeTailwindRenderProps<T>(
-	className: string | ((v: T) => string) | undefined,
-	tw: string,
-): string | ((v: T) => string) {
-	return composeRenderProps(className, (className) => clsx(tw, className));
 }
