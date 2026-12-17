@@ -40,6 +40,7 @@ import {
 	ATTR_CLOUD_PROVIDER,
 } from '@opentelemetry/semantic-conventions/incubating';
 import type { MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 
 import { logger } from '~/lib/logger';
 
@@ -190,8 +191,8 @@ export function traceMiddleware(
 
 		await context.with(requestContext, async () => {
 			await tracer.startActiveSpan(
-				// `c.req.routePath` resolves during `next()`, so start with
-				// the method and rename to `{method} {route}` afterwards.
+				// Start with the HTTP method and rename to `{method} {route}`
+				// after `next()` resolves the matched route.
 				c.req.method,
 				{
 					attributes: {
@@ -222,8 +223,9 @@ export function traceMiddleware(
 					try {
 						await next();
 
-						span.updateName(`${c.req.method} ${c.req.routePath}`);
-						span.setAttribute('http.route', c.req.routePath);
+						let route = routePath(c, -1);
+						span.updateName(`${c.req.method} ${route}`);
+						span.setAttribute('http.route', route);
 						span.setAttribute('http.response.status_code', c.res.status);
 
 						// Only 5xx server faults mark a span as errored per

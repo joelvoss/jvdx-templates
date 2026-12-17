@@ -1,6 +1,6 @@
 # Custom image variant for the Google-Built OpenTelemetry Collector.
 
-ARG OTEL_COLLECTOR_VERSION=0.160.0
+ARG OTEL_COLLECTOR_VERSION=0.166.0
 FROM us-docker.pkg.dev/cloud-ops-agents-artifacts/google-cloud-opentelemetry-collector/otelcol-google:${OTEL_COLLECTOR_VERSION}
 
 COPY config/otel-collector-config.yaml /etc/otelcol-google/config.yaml
