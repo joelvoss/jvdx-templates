@@ -198,7 +198,7 @@ setup_env() {
   # shellcheck disable=SC2155
   export VERSION=$(jq -r ".version" package.json)
   export REGION="europe-west3"
-  export OTEL_COLLECTOR_VERSION="0.160.0"
+  export OTEL_COLLECTOR_VERSION="0.166.0"
   export OTEL_COLLECTOR_CONFIG_VERSION="1"
 
   case "$1" in

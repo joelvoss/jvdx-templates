@@ -4,19 +4,19 @@ version = "0.0.1"
 description = "A FastAPI project for Cloud Run"
 requires-python = ">=3.13,<4.0"
 dependencies = [
-    "fastapi[standard]>=0.165.0",
-    "google-cloud-firestore>=2.34.1",
-    "pydantic-settings>=2.16.3",
-    "urllib3>=2.8.0",
+    "fastapi[standard]>=0.168.1",
+    "google-cloud-firestore>=2.34.3",
+    "pydantic-settings>=2.16.4",
+    "urllib3>=2.8.1",
 ]
 
 [dependency-groups]
 dev = [
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-mock>=3.17.0",
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
